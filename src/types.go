@@ -254,7 +254,7 @@ func (n *Node) Mkdir(ctx context.Context, req *fuse.MkdirRequest) (fs.Node, erro
 	// Check if directory already exists
 	if _, exists := n.Children[req.Name]; exists {
 		logger.Printf("  -> Directory already exists: %s", req.Name)
-		return nil, fuse.EEXIST
+		return nil, fuse.Errno(syscall.EEXIST)
 	}
 
 	// Create new directory node
@@ -302,10 +302,7 @@ func (fh *FileHandle) Read(ctx context.Context, req *fuse.ReadRequest, resp *fus
 	}
 
 	// Calculate end position
-	end := req.Offset + int64(req.Size)
-	if end > int64(len(fh.node.Content)) {
-		end = int64(len(fh.node.Content))
-	}
+	end := min(req.Offset+int64(req.Size), int64(len(fh.node.Content)))
 
 	// Copy data to response
 	resp.Data = fh.node.Content[req.Offset:end]
