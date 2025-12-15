@@ -136,13 +136,13 @@ func (n *Node) Lookup(ctx context.Context, name string) (fs.Node, error) {
 
 	if n.Children == nil {
 		logger.Printf("  -> Children map is nil for %s", n.Name)
-		return nil, fuse.ENOENT
+		return nil, fuse.Errno(syscall.ENOENT)
 	}
 
 	child, ok := n.Children[name]
 	if !ok {
 		logger.Printf("  -> Not found: %s", name)
-		return nil, fuse.ENOENT
+		return nil, fuse.Errno(syscall.ENOENT)
 	}
 
 	logger.Printf("  -> Found: %s", name)
