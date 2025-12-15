@@ -1,0 +1,132 @@
+version: "3"
+
+vars:
+  BINARY_NAME: petefs
+  BUILD_DIR: build
+  SRC_DIR: src
+  MOUNT_POINT: /tmp/petefs_mount
+
+tasks:
+  default:
+    desc: Show available tasks
+    cmds:
+      - task --list
+
+  deps:
+    desc: Download and verify dependencies
+    dir: "{{.SRC_DIR}}"
+    cmds:
+      - go mod download
+      - go mod verify
+
+  tidy:
+    desc: Tidy up go.mod and go.sum
+    dir: "{{.SRC_DIR}}"
+    cmds:
+      - go mod tidy
+
+  build:
+    desc: Build the filesystem binary
+    deps: [check]
+    dir: "{{.SRC_DIR}}"
+    sources:
+      - "*.go"
+      - go.mod
+      - go.sum
+    generates:
+      - "../{{.BUILD_DIR}}/{{.BINARY_NAME}}"
+    cmds:
+      - mkdir -p ../{{.BUILD_DIR}}
+      - go build -o ../{{.BUILD_DIR}}/{{.BINARY_NAME}} .
+
+  build:debug:
+    desc: Build the filesystem binary with debug symbols
+    dir: "{{.SRC_DIR}}"
+    cmds:
+      - mkdir -p ../{{.BUILD_DIR}}
+      - go build -gcflags="all=-N -l" -o ../{{.BUILD_DIR}}/{{.BINARY_NAME}}-debug .
+
+  run:
+    desc: Build and run the filesystem (requires mount point as argument)
+    deps: [build, ensure-mount-point]
+    cmds:
+      - ./{{.BUILD_DIR}}/{{.BINARY_NAME}} {{.MOUNT_POINT}}
+    interactive: true
+
+  ensure-mount-point:
+    desc: Ensure mount point directory exists
+    cmds:
+      - mkdir -p {{.MOUNT_POINT}}
+    silent: true
+
+  unmount:
+    desc: Unmount the filesystem if mounted
+    cmds:
+      - fusermount -u {{.MOUNT_POINT}} || true
+    silent: true
+
+  clean:
+    desc: Clean build artifacts
+    cmds:
+      - rm -rf {{.BUILD_DIR}}
+      - cmd: fusermount -u {{.MOUNT_POINT}} || true
+        ignore_error: true
+
+  clean:all:
+    desc: Clean build artifacts and dependencies
+    deps: [clean]
+    dir: "{{.SRC_DIR}}"
+    cmds:
+      - go clean -cache -modcache -testcache
+
+  test:
+    desc: Run tests
+    dir: "{{.SRC_DIR}}"
+    cmds:
+      - go test -v ./...
+
+  test:coverage:
+    desc: Run tests with coverage report
+    dir: "{{.SRC_DIR}}"
+    cmds:
+      - go test -v -coverprofile=../{{.BUILD_DIR}}/coverage.out ./...
+      - go tool cover -html=../{{.BUILD_DIR}}/coverage.out -o ../{{.BUILD_DIR}}/coverage.html
+      - echo "Coverage report generated at {{.BUILD_DIR}}/coverage.html"
+
+  fmt:
+    desc: Format Go source code
+    dir: "{{.SRC_DIR}}"
+    cmds:
+      - go fmt ./...
+
+  vet:
+    desc: Run go vet for static analysis
+    dir: "{{.SRC_DIR}}"
+    cmds:
+      - go vet ./...
+
+  lint:
+    desc: Run golangci-lint (requires golangci-lint installed)
+    dir: "{{.SRC_DIR}}"
+    cmds:
+      - golangci-lint run ./...
+
+  check:
+    desc: Run all checks (fmt, vet, test)
+    cmds:
+      - task: fmt
+      - task: vet
+      - task: test
+
+  install:
+    desc: Install the binary to $GOPATH/bin
+    dir: "{{.SRC_DIR}}"
+    cmds:
+      - go install .
+
+  dev:
+    desc: Development cycle - unmount, build, and run
+    cmds:
+      - task: unmount
+      - task: build
+      - task: run
