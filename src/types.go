@@ -204,7 +204,7 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 	// Check if file already exists
 	if _, exists := n.Children[req.Name]; exists {
 		logger.Printf("  -> File already exists: %s", req.Name)
-		return nil, nil, fuse.EEXIST
+		return nil, nil, fuse.Errno(syscall.EEXIST)
 	}
 
 	// Create new file node
