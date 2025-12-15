@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"os/signal"
 	"syscall"
@@ -10,13 +9,11 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
+	"github.com/rs/zerolog/log"
 )
 
-// Logger for filesystem operations
-var logger *log.Logger
-
 func NewFS() *FS {
-	logger.Println("Creating new filesystem")
+	fsLogger.Info().Msg("Creating new filesystem")
 
 	now := time.Now()
 	fs := &FS{}
@@ -60,22 +57,26 @@ func NewFS() *FS {
 	}
 	rootDir.Children["hello.txt"] = helloFile
 
-	logger.Printf("Created root directory with %d children", len(rootDir.Children))
+	fsLogger.Info().
+		Int("children", len(rootDir.Children)).
+		Msg("Created root directory")
 
 	fs.root = rootDir
 	return fs
 }
 
 func main() {
-	// Initialize logger
-	logger = log.New(os.Stderr, "[PETEFS] ", log.LstdFlags|log.Lshortfile)
+	// Initialize structured logging
+	initLogger()
 
 	if len(os.Args) != 2 {
-		log.Fatalf("Usage: %s MOUNTPOINT\n", os.Args[0])
+		log.Fatal().Msg("Usage: petefs MOUNTPOINT")
 	}
 	mountpoint := os.Args[1]
 
-	logger.Printf("Starting PeteFS - Mounting on: %s", mountpoint)
+	fsLogger.Info().
+		Str("mountpoint", mountpoint).
+		Msg("Starting PeteFS")
 	fmt.Printf("Mounting on: %s\n", mountpoint)
 
 	// Ensure the mountpoint is unmounted before trying to mount
@@ -86,7 +87,7 @@ func main() {
 		fuse.FSName("petefs"),
 	)
 	if err != nil {
-		log.Fatalf("Error mounting: %v", err)
+		log.Fatal().Err(err).Msg("Failed to mount filesystem")
 	}
 
 	// Set up signal handling for graceful shutdown
@@ -95,19 +96,19 @@ func main() {
 
 	// Cleanup function
 	cleanup := func() {
-		logger.Println("Cleaning up and unmounting...")
+		fsLogger.Info().Msg("Cleaning up and unmounting")
 		// First unmount, then close the connection
 		if err := fuse.Unmount(mountpoint); err != nil {
-			logger.Printf("Warning during unmount: %v (this is often normal)", err)
+			fsLogger.Warn().Err(err).Msg("Warning during unmount (often normal)")
 		}
 		c.Close()
-		logger.Println("Cleanup complete")
+		fsLogger.Info().Msg("Cleanup complete")
 	}
 
 	// Handle signals in a goroutine
 	go func() {
 		sig := <-sigChan
-		logger.Printf("Received signal: %v", sig)
+		fsLogger.Info().Str("signal", sig.String()).Msg("Received signal")
 		cleanup()
 		os.Exit(0)
 	}()
@@ -117,10 +118,10 @@ func main() {
 
 	myfs := NewFS()
 	fmt.Printf("Filesystem mounted at: %s\n", mountpoint)
-	logger.Println("Press Ctrl+C to unmount and exit")
+	fsLogger.Info().Msg("Press Ctrl+C to unmount and exit")
 
 	err = fs.Serve(c, myfs)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatal().Err(err).Msg("Filesystem server error")
 	}
 }

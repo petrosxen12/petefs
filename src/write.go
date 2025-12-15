@@ -20,17 +20,27 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	logger.Printf("Node.Create called: creating file '%s' in directory '%s' with mode %o", req.Name, n.Name, req.Mode)
+	writeLogger.Info().
+		Str("operation", "create").
+		Str("parent", n.Name).
+		Str("file", req.Name).
+		Stringer("mode", req.Mode).
+		Msg("Creating file")
 
 	// Only directories can contain files
 	if !n.IsDir() {
-		logger.Printf("  -> Not a directory: %s", n.Name)
+		writeLogger.Warn().
+			Str("name", n.Name).
+			Msg("Create failed: not a directory")
 		return nil, nil, fuse.Errno(syscall.ENOTDIR)
 	}
 
 	// Check if file already exists
 	if _, exists := n.Children[req.Name]; exists {
-		logger.Printf("  -> File already exists: %s", req.Name)
+		writeLogger.Warn().
+			Str("parent", n.Name).
+			Str("file", req.Name).
+			Msg("Create failed: file already exists")
 		return nil, nil, fuse.Errno(syscall.EEXIST)
 	}
 
@@ -49,7 +59,12 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 
 	// Add to directory's children
 	n.Children[req.Name] = file
-	logger.Printf("  -> Created file: %s (inode: %d)", req.Name, file.ID)
+
+	writeLogger.Info().
+		Str("parent", n.Name).
+		Str("file", req.Name).
+		Uint64("inode", file.ID).
+		Msg("File created successfully")
 
 	// Create file handle for the opened file
 	handle := &FileHandle{node: file}
@@ -71,17 +86,27 @@ func (n *Node) Mkdir(ctx context.Context, req *fuse.MkdirRequest) (fs.Node, erro
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	logger.Printf("Node.Mkdir called: creating directory '%s' in '%s' with mode %o", req.Name, n.Name, req.Mode)
+	writeLogger.Info().
+		Str("operation", "mkdir").
+		Str("parent", n.Name).
+		Str("directory", req.Name).
+		Stringer("mode", req.Mode).
+		Msg("Creating directory")
 
 	// Only directories can contain subdirectories
 	if !n.IsDir() {
-		logger.Printf("  -> Not a directory: %s", n.Name)
+		writeLogger.Warn().
+			Str("name", n.Name).
+			Msg("Mkdir failed: not a directory")
 		return nil, fuse.Errno(syscall.ENOTDIR)
 	}
 
 	// Check if directory already exists
 	if _, exists := n.Children[req.Name]; exists {
-		logger.Printf("  -> Directory already exists: %s", req.Name)
+		writeLogger.Warn().
+			Str("parent", n.Name).
+			Str("directory", req.Name).
+			Msg("Mkdir failed: directory already exists")
 		return nil, fuse.Errno(syscall.EEXIST)
 	}
 
@@ -100,7 +125,12 @@ func (n *Node) Mkdir(ctx context.Context, req *fuse.MkdirRequest) (fs.Node, erro
 
 	// Add to parent directory's children
 	n.Children[req.Name] = newDir
-	logger.Printf("  -> Created directory: %s (inode: %d)", req.Name, newDir.ID)
+
+	writeLogger.Info().
+		Str("parent", n.Name).
+		Str("directory", req.Name).
+		Uint64("inode", newDir.ID).
+		Msg("Directory created successfully")
 
 	return newDir, nil
 }
@@ -111,20 +141,33 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 	fh.node.mu.Lock()
 	defer fh.node.mu.Unlock()
 
-	logger.Printf("FileHandle.Write called for: %s (offset: %d, size: %d)", fh.node.Name, req.Offset, len(req.Data))
+	writeLogger.Info().
+		Str("operation", "write").
+		Str("file", fh.node.Name).
+		Int64("offset", req.Offset).
+		Int("bytes", len(req.Data)).
+		Msg("Writing to file")
 
 	// Ensure this is a file
 	if fh.node.IsDir() {
-		logger.Printf("  -> Cannot write to directory: %s", fh.node.Name)
+		writeLogger.Warn().
+			Str("name", fh.node.Name).
+			Msg("Write failed: cannot write to directory")
 		return fuse.Errno(syscall.EISDIR)
 	}
+
+	oldSize := len(fh.node.Content)
 
 	// Calculate the end position after write
 	end := req.Offset + int64(len(req.Data))
 
 	// Expand file content if necessary
 	if end > int64(len(fh.node.Content)) {
-		logger.Printf("  -> Expanding file from %d to %d bytes", len(fh.node.Content), end)
+		writeLogger.Debug().
+			Str("file", fh.node.Name).
+			Int("old_size", oldSize).
+			Int64("new_size", end).
+			Msg("Expanding file")
 		newContent := make([]byte, end)
 		copy(newContent, fh.node.Content)
 		fh.node.Content = newContent
@@ -139,7 +182,13 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 
 	// Set response size to indicate how many bytes were written
 	resp.Size = len(req.Data)
-	logger.Printf("  -> Wrote %d bytes at offset %d (new file size: %d)", resp.Size, req.Offset, fh.node.Size)
+
+	writeLogger.Info().
+		Str("file", fh.node.Name).
+		Int("bytes_written", resp.Size).
+		Int64("offset", req.Offset).
+		Uint64("new_size", fh.node.Size).
+		Msg("Write complete")
 
 	return nil
 }

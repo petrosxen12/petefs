@@ -82,6 +82,6 @@ func (f *FS) Root() (fs.Node, error) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 
-	logger.Println("FS.Root() called - returning root directory")
+	fsLogger.Debug().Msg("Returning root directory")
 	return f.root, nil
 }

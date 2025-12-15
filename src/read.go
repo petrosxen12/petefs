@@ -22,7 +22,14 @@ func (n *Node) Attr(ctx context.Context, attr *fuse.Attr) error {
 	if n.IsDir() {
 		nodeType = "dir"
 	}
-	logger.Printf("Node.Attr called for: %s (%s, inode: %d, size: %d)", n.Name, nodeType, n.ID, n.Size)
+
+	readLogger.Debug().
+		Str("operation", "attr").
+		Str("name", n.Name).
+		Str("type", nodeType).
+		Uint64("inode", n.ID).
+		Uint64("size", n.Size).
+		Msg("Getting node attributes")
 
 	attr.Inode = n.ID
 	attr.Mode = n.Mode
@@ -38,12 +45,21 @@ func (n *Node) Attr(ctx context.Context, attr *fuse.Attr) error {
 // Open implements fs.NodeOpener - opens the node for reading/writing.
 // This is called when a file or directory is opened.
 func (n *Node) Open(ctx context.Context, req *fuse.OpenRequest, resp *fuse.OpenResponse) (fs.Handle, error) {
-	logger.Printf("Node.Open called for: %s (flags: %v)", n.Name, req.Flags)
+	nodeType := "file"
+	if n.IsDir() {
+		nodeType = "directory"
+	}
+
+	readLogger.Debug().
+		Str("operation", "open").
+		Str("name", n.Name).
+		Str("type", nodeType).
+		Stringer("flags", req.Flags).
+		Msg("Opening node")
 
 	// Directories can be opened (for listing), but return the node itself
 	// Files get a FileHandle for read/write operations
 	if n.IsDir() {
-		logger.Printf("  -> Opening directory: %s", n.Name)
 		return n, nil
 	}
 
@@ -58,26 +74,41 @@ func (n *Node) Lookup(ctx context.Context, name string) (fs.Node, error) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 
-	logger.Printf("Node.Lookup called for: %s in directory: %s", name, n.Name)
+	readLogger.Debug().
+		Str("operation", "lookup").
+		Str("parent", n.Name).
+		Str("name", name).
+		Msg("Looking up child")
 
 	// Only directories can have children
 	if !n.IsDir() {
-		logger.Printf("  -> Not a directory: %s", n.Name)
+		readLogger.Debug().
+			Str("name", n.Name).
+			Msg("Lookup failed: not a directory")
 		return nil, fuse.Errno(syscall.ENOTDIR)
 	}
 
 	if n.Children == nil {
-		logger.Printf("  -> Children map is nil for %s", n.Name)
+		readLogger.Debug().
+			Str("parent", n.Name).
+			Msg("Lookup failed: children map is nil")
 		return nil, fuse.Errno(syscall.ENOENT)
 	}
 
 	child, ok := n.Children[name]
 	if !ok {
-		logger.Printf("  -> Not found: %s", name)
+		readLogger.Debug().
+			Str("parent", n.Name).
+			Str("name", name).
+			Msg("Lookup failed: not found")
 		return nil, fuse.Errno(syscall.ENOENT)
 	}
 
-	logger.Printf("  -> Found: %s", name)
+	readLogger.Debug().
+		Str("parent", n.Name).
+		Str("name", name).
+		Uint64("inode", child.ID).
+		Msg("Lookup successful")
 	return child, nil
 }
 
@@ -87,11 +118,17 @@ func (n *Node) ReadDirAll(ctx context.Context) ([]fuse.Dirent, error) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 
-	logger.Printf("Node.ReadDirAll called for: %s (has %d children)", n.Name, len(n.Children))
+	readLogger.Info().
+		Str("operation", "readdir").
+		Str("directory", n.Name).
+		Int("children", len(n.Children)).
+		Msg("Listing directory")
 
 	// Only directories can be listed
 	if !n.IsDir() {
-		logger.Printf("  -> Not a directory: %s", n.Name)
+		readLogger.Warn().
+			Str("name", n.Name).
+			Msg("ReadDir failed: not a directory")
 		return nil, fuse.Errno(syscall.ENOTDIR)
 	}
 
@@ -113,11 +150,14 @@ func (n *Node) ReadDirAll(ctx context.Context) ([]fuse.Dirent, error) {
 			}
 
 			entries = append(entries, entry)
-			logger.Printf("  -> Entry: %s (%s, inode: %d)", name, nodeType, child.ID)
+			readLogger.Debug().
+				Str("entry", name).
+				Str("type", nodeType).
+				Uint64("inode", child.ID).
+				Msg("Directory entry")
 		}
 	}
 
-	logger.Printf("  -> Returning %d entries", len(entries))
 	return entries, nil
 }
 
@@ -127,17 +167,28 @@ func (fh *FileHandle) Read(ctx context.Context, req *fuse.ReadRequest, resp *fus
 	fh.node.mu.RLock()
 	defer fh.node.mu.RUnlock()
 
-	logger.Printf("FileHandle.Read called for: %s (offset: %d, size: %d)", fh.node.Name, req.Offset, req.Size)
+	readLogger.Info().
+		Str("operation", "read").
+		Str("file", fh.node.Name).
+		Int64("offset", req.Offset).
+		Int("size", req.Size).
+		Msg("Reading file")
 
 	// Ensure this is a file
 	if fh.node.IsDir() {
-		logger.Printf("  -> Cannot read from directory: %s", fh.node.Name)
+		readLogger.Warn().
+			Str("name", fh.node.Name).
+			Msg("Read failed: cannot read from directory")
 		return fuse.Errno(syscall.EISDIR)
 	}
 
 	// Check if offset is beyond file size
 	if req.Offset >= int64(len(fh.node.Content)) {
-		logger.Printf("  -> Offset beyond file size, returning empty data")
+		readLogger.Debug().
+			Str("file", fh.node.Name).
+			Int64("offset", req.Offset).
+			Int("file_size", len(fh.node.Content)).
+			Msg("Offset beyond file size, returning empty")
 		resp.Data = []byte{}
 		return nil
 	}
@@ -147,7 +198,12 @@ func (fh *FileHandle) Read(ctx context.Context, req *fuse.ReadRequest, resp *fus
 
 	// Copy data to response
 	resp.Data = fh.node.Content[req.Offset:end]
-	logger.Printf("  -> Read %d bytes from offset %d", len(resp.Data), req.Offset)
+
+	readLogger.Debug().
+		Str("file", fh.node.Name).
+		Int("bytes_read", len(resp.Data)).
+		Int64("offset", req.Offset).
+		Msg("Read complete")
 
 	return nil
 }
