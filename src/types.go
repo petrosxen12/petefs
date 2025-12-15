@@ -106,10 +106,11 @@ func (n *Node) Attr(ctx context.Context, attr *fuse.Attr) error {
 func (n *Node) Open(ctx context.Context, req *fuse.OpenRequest, resp *fuse.OpenResponse) (fs.Handle, error) {
 	logger.Printf("Node.Open called for: %s (flags: %v)", n.Name, req.Flags)
 
-	// Only files can be opened for reading/writing
+	// Directories can be opened (for listing), but return the node itself
+	// Files get a FileHandle for read/write operations
 	if n.IsDir() {
-		logger.Printf("  -> Cannot open directory for I/O: %s", n.Name)
-		return nil, fuse.Errno(syscall.EISDIR)
+		logger.Printf("  -> Opening directory: %s", n.Name)
+		return n, nil
 	}
 
 	// Return a handle to this file
