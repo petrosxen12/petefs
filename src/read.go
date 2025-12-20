@@ -6,6 +6,8 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // ============================================================================
@@ -15,6 +17,9 @@ import (
 // Attr implements fs.Node - returns the attributes of this node.
 // This is called when the system needs to know file/directory metadata.
 func (n *Node) Attr(ctx context.Context, attr *fuse.Attr) error {
+	ctx, span := readTracer.Start(ctx, "Attr")
+	defer span.End()
+
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 
@@ -22,6 +27,14 @@ func (n *Node) Attr(ctx context.Context, attr *fuse.Attr) error {
 	if n.IsDir() {
 		nodeType = "dir"
 	}
+
+	// Add attributes to span
+	span.SetAttributes(
+		attribute.String("node.name", n.Name),
+		attribute.String("node.type", nodeType),
+		attribute.Int64("node.inode", int64(n.ID)),
+		attribute.Int64("node.size", int64(n.Size)),
+	)
 
 	readLogger.Debug().
 		Str("operation", "attr").
@@ -39,6 +52,7 @@ func (n *Node) Attr(ctx context.Context, attr *fuse.Attr) error {
 	attr.Ctime = n.ModTime
 	attr.Nlink = 1
 
+	span.SetStatus(codes.Ok, "Attributes retrieved")
 	return nil
 }
 
@@ -71,6 +85,14 @@ func (n *Node) Open(ctx context.Context, req *fuse.OpenRequest, resp *fuse.OpenR
 // Lookup implements fs.NodeStringLookuper - looks up a child by name.
 // This is called when the system needs to resolve a path component.
 func (n *Node) Lookup(ctx context.Context, name string) (fs.Node, error) {
+	ctx, span := readTracer.Start(ctx, "Lookup")
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String("parent", n.Name),
+		attribute.String("lookup.name", name),
+	)
+
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 
@@ -82,6 +104,7 @@ func (n *Node) Lookup(ctx context.Context, name string) (fs.Node, error) {
 
 	// Only directories can have children
 	if !n.IsDir() {
+		span.SetStatus(codes.Error, "not a directory")
 		readLogger.Debug().
 			Str("name", n.Name).
 			Msg("Lookup failed: not a directory")
@@ -89,6 +112,7 @@ func (n *Node) Lookup(ctx context.Context, name string) (fs.Node, error) {
 	}
 
 	if n.Children == nil {
+		span.SetStatus(codes.Error, "children map is nil")
 		readLogger.Debug().
 			Str("parent", n.Name).
 			Msg("Lookup failed: children map is nil")
@@ -97,12 +121,16 @@ func (n *Node) Lookup(ctx context.Context, name string) (fs.Node, error) {
 
 	child, ok := n.Children[name]
 	if !ok {
+		span.SetStatus(codes.Error, "not found")
 		readLogger.Debug().
 			Str("parent", n.Name).
 			Str("name", name).
 			Msg("Lookup failed: not found")
 		return nil, fuse.Errno(syscall.ENOENT)
 	}
+
+	span.SetAttributes(attribute.Int64("child.inode", int64(child.ID)))
+	span.SetStatus(codes.Ok, "Lookup successful")
 
 	readLogger.Debug().
 		Str("parent", n.Name).
@@ -164,6 +192,15 @@ func (n *Node) ReadDirAll(ctx context.Context) ([]fuse.Dirent, error) {
 // Read implements fs.HandleReader - reads data from the file.
 // This is called when data is read from an open file (e.g., cat command).
 func (fh *FileHandle) Read(ctx context.Context, req *fuse.ReadRequest, resp *fuse.ReadResponse) error {
+	ctx, span := readTracer.Start(ctx, "Read")
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String("file.name", fh.node.Name),
+		attribute.Int64("read.offset", req.Offset),
+		attribute.Int("read.size", req.Size),
+	)
+
 	fh.node.mu.RLock()
 	defer fh.node.mu.RUnlock()
 
@@ -176,6 +213,7 @@ func (fh *FileHandle) Read(ctx context.Context, req *fuse.ReadRequest, resp *fus
 
 	// Ensure this is a file
 	if fh.node.IsDir() {
+		span.SetStatus(codes.Error, "cannot read from directory")
 		readLogger.Warn().
 			Str("name", fh.node.Name).
 			Msg("Read failed: cannot read from directory")
@@ -184,6 +222,8 @@ func (fh *FileHandle) Read(ctx context.Context, req *fuse.ReadRequest, resp *fus
 
 	// Check if offset is beyond file size
 	if req.Offset >= int64(len(fh.node.Content)) {
+		span.SetAttributes(attribute.Int("bytes_read", 0))
+		span.SetStatus(codes.Ok, "EOF reached")
 		readLogger.Debug().
 			Str("file", fh.node.Name).
 			Int64("offset", req.Offset).
@@ -198,6 +238,9 @@ func (fh *FileHandle) Read(ctx context.Context, req *fuse.ReadRequest, resp *fus
 
 	// Copy data to response
 	resp.Data = fh.node.Content[req.Offset:end]
+
+	span.SetAttributes(attribute.Int("bytes_read", len(resp.Data)))
+	span.SetStatus(codes.Ok, "Read successful")
 
 	readLogger.Debug().
 		Str("file", fh.node.Name).

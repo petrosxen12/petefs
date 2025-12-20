@@ -8,6 +8,8 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 )
 
 // ============================================================================
@@ -17,6 +19,15 @@ import (
 // Create implements fs.NodeCreater - creates a new file in this directory.
 // This is called when a new file is created (e.g., touch, echo >, etc.).
 func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.CreateResponse) (fs.Node, fs.Handle, error) {
+	ctx, span := writeTracer.Start(ctx, "Create")
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String("parent", n.Name),
+		attribute.String("file.name", req.Name),
+		attribute.String("file.mode", req.Mode.String()),
+	)
+
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
@@ -29,6 +40,7 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 
 	// Only directories can contain files
 	if !n.IsDir() {
+		span.SetStatus(codes.Error, "not a directory")
 		writeLogger.Warn().
 			Str("name", n.Name).
 			Msg("Create failed: not a directory")
@@ -37,6 +49,7 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 
 	// Check if file already exists
 	if _, exists := n.Children[req.Name]; exists {
+		span.SetStatus(codes.Error, "file already exists")
 		writeLogger.Warn().
 			Str("parent", n.Name).
 			Str("file", req.Name).
@@ -59,6 +72,9 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 
 	// Add to directory's children
 	n.Children[req.Name] = file
+
+	span.SetAttributes(attribute.Int64("file.inode", int64(file.ID)))
+	span.SetStatus(codes.Ok, "File created")
 
 	writeLogger.Info().
 		Str("parent", n.Name).
@@ -138,6 +154,15 @@ func (n *Node) Mkdir(ctx context.Context, req *fuse.MkdirRequest) (fs.Node, erro
 // Write implements fs.HandleWriter - writes data to the file.
 // This is called when data is written to an open file (e.g., echo >, cat >, etc.).
 func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *fuse.WriteResponse) error {
+	ctx, span := writeTracer.Start(ctx, "Write")
+	defer span.End()
+
+	span.SetAttributes(
+		attribute.String("file.name", fh.node.Name),
+		attribute.Int64("write.offset", req.Offset),
+		attribute.Int("write.bytes", len(req.Data)),
+	)
+
 	fh.node.mu.Lock()
 	defer fh.node.mu.Unlock()
 
@@ -150,6 +175,7 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 
 	// Ensure this is a file
 	if fh.node.IsDir() {
+		span.SetStatus(codes.Error, "cannot write to directory")
 		writeLogger.Warn().
 			Str("name", fh.node.Name).
 			Msg("Write failed: cannot write to directory")
@@ -182,6 +208,12 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 
 	// Set response size to indicate how many bytes were written
 	resp.Size = len(req.Data)
+
+	span.SetAttributes(
+		attribute.Int("bytes_written", resp.Size),
+		attribute.Int64("file.new_size", int64(fh.node.Size)),
+	)
+	span.SetStatus(codes.Ok, "Write successful")
 
 	writeLogger.Info().
 		Str("file", fh.node.Name).

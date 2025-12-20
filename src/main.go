@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
@@ -68,6 +69,18 @@ func NewFS() *FS {
 func main() {
 	// Initialize structured logging
 	initLogger()
+
+	// Initialize OpenTelemetry tracing
+	ctx := context.Background()
+	shutdown, err := initTracing(ctx)
+	if err != nil {
+		log.Fatal().Err(err).Msg("Failed to initialize tracing")
+	}
+	defer func() {
+		if err := shutdown(ctx); err != nil {
+			log.Error().Err(err).Msg("Error shutting down tracer provider")
+		}
+	}()
 
 	if len(os.Args) != 2 {
 		log.Fatal().Msg("Usage: petefs MOUNTPOINT")
