@@ -1,0 +1,11 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: "petefs"
+    static_configs:
+      - targets: ["172.17.0.1:2223"]
+        labels:
+          service: "petefs"
+          environment: "development"
