@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"os"
 
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/exporters/prometheus"
 	"go.opentelemetry.io/otel/exporters/stdout/stdouttrace"
+	"go.opentelemetry.io/otel/metric"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.27.0"
@@ -18,6 +23,18 @@ var (
 	fsTracer    trace.Tracer
 	readTracer  trace.Tracer
 	writeTracer trace.Tracer
+)
+
+// Metrics for filesystem operations
+var (
+	lookupCounter       metric.Int64Counter
+	lookupErrorsCounter metric.Int64Counter
+	readCounter         metric.Int64Counter
+	readBytesCounter    metric.Int64Counter
+	writeCounter        metric.Int64Counter
+	writeBytesCounter   metric.Int64Counter
+	createCounter       metric.Int64Counter
+	mkdirCounter        metric.Int64Counter
 )
 
 // initTracing sets up OpenTelemetry tracing with OTLP exporter for Jaeger.
@@ -103,4 +120,143 @@ func initTracing(ctx context.Context) (func(context.Context) error, error) {
 
 	// Return shutdown function
 	return tp.Shutdown, nil
+}
+
+// initMetrics sets up Prometheus metrics exporter.
+// Metrics will be exposed on http://localhost:2223/metrics
+//
+// Environment variables:
+//
+//	PETEFS_METRICS=false - Disable metrics completely
+//	PETEFS_METRICS_PORT  - Override metrics port (default: 2223)
+func initMetrics(ctx context.Context) (func(context.Context) error, error) {
+	// Check if metrics are disabled
+	if os.Getenv("PETEFS_METRICS") == "false" {
+		fsLogger.Info().Msg("Prometheus metrics disabled")
+		return func(ctx context.Context) error { return nil }, nil
+	}
+
+	// Create Prometheus exporter
+	exporter, err := prometheus.New()
+	if err != nil {
+		return nil, err
+	}
+
+	// Create resource with service information
+	res, err := resource.Merge(
+		resource.Default(),
+		resource.NewWithAttributes(
+			"",
+			semconv.ServiceName("petefs"),
+			semconv.ServiceVersion("0.1.0"),
+		),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	// Create meter provider
+	meterProvider := sdkmetric.NewMeterProvider(
+		sdkmetric.WithResource(res),
+		sdkmetric.WithReader(exporter),
+	)
+
+	// Set global meter provider
+	otel.SetMeterProvider(meterProvider)
+
+	// Create meter
+	meter := meterProvider.Meter("petefs")
+
+	// Create metrics
+	lookupCounter, err = meter.Int64Counter(
+		"petefs.lookup.total",
+		metric.WithDescription("Total number of file/directory lookups"),
+		metric.WithUnit("{lookup}"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	lookupErrorsCounter, err = meter.Int64Counter(
+		"petefs.lookup.errors",
+		metric.WithDescription("Total number of failed lookups"),
+		metric.WithUnit("{error}"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	readCounter, err = meter.Int64Counter(
+		"petefs.read.total",
+		metric.WithDescription("Total number of file reads"),
+		metric.WithUnit("{read}"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	readBytesCounter, err = meter.Int64Counter(
+		"petefs.read.bytes",
+		metric.WithDescription("Total bytes read from files"),
+		metric.WithUnit("By"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	writeCounter, err = meter.Int64Counter(
+		"petefs.write.total",
+		metric.WithDescription("Total number of file writes"),
+		metric.WithUnit("{write}"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	writeBytesCounter, err = meter.Int64Counter(
+		"petefs.write.bytes",
+		metric.WithDescription("Total bytes written to files"),
+		metric.WithUnit("By"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	createCounter, err = meter.Int64Counter(
+		"petefs.create.total",
+		metric.WithDescription("Total number of files created"),
+		metric.WithUnit("{file}"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	mkdirCounter, err = meter.Int64Counter(
+		"petefs.mkdir.total",
+		metric.WithDescription("Total number of directories created"),
+		metric.WithUnit("{directory}"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	// Start HTTP server for Prometheus metrics
+	port := os.Getenv("PETEFS_METRICS_PORT")
+	if port == "" {
+		port = "2223"
+	}
+
+	go func() {
+		http.Handle("/metrics", promhttp.Handler())
+		addr := ":" + port
+		fsLogger.Info().
+			Str("address", addr).
+			Msg("Starting Prometheus metrics server")
+		if err := http.ListenAndServe(addr, nil); err != nil {
+			fsLogger.Error().Err(err).Msg("Failed to start metrics server")
+		}
+	}()
+
+	// Return shutdown function
+	return meterProvider.Shutdown, nil
 }

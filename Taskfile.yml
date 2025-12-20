@@ -136,7 +136,12 @@ tasks:
     cmds:
       - watchexec -e go -w {{.SRC_DIR}} -- task build
 
-  jaeger:
+  jaeger:start:
     desc: Start Jaeger for distributed tracing (UI at http://localhost:16686)
     cmds:
       - docker run --rm -d --name petefs-jaeger -p 4318:4318 -p 16686:16686 jaegertracing/jaeger:latest
+
+  jaeger:stop:
+    desc: Stop Jaeger
+    cmds:
+      - docker stop petefs-jaeger || true

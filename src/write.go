@@ -76,6 +76,11 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 	span.SetAttributes(attribute.Int64("file.inode", int64(file.ID)))
 	span.SetStatus(codes.Ok, "File created")
 
+	// Record file creation metric
+	if createCounter != nil {
+		createCounter.Add(ctx, 1)
+	}
+
 	writeLogger.Info().
 		Str("parent", n.Name).
 		Str("file", req.Name).
@@ -141,6 +146,11 @@ func (n *Node) Mkdir(ctx context.Context, req *fuse.MkdirRequest) (fs.Node, erro
 
 	// Add to parent directory's children
 	n.Children[req.Name] = newDir
+
+	// Record directory creation metric
+	if mkdirCounter != nil {
+		mkdirCounter.Add(ctx, 1)
+	}
 
 	writeLogger.Info().
 		Str("parent", n.Name).
@@ -214,6 +224,14 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 		attribute.Int64("file.new_size", int64(fh.node.Size)),
 	)
 	span.SetStatus(codes.Ok, "Write successful")
+
+	// Record write metrics
+	if writeCounter != nil {
+		writeCounter.Add(ctx, 1)
+	}
+	if writeBytesCounter != nil {
+		writeBytesCounter.Add(ctx, int64(resp.Size))
+	}
 
 	writeLogger.Info().
 		Str("file", fh.node.Name).

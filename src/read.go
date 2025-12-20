@@ -126,7 +126,18 @@ func (n *Node) Lookup(ctx context.Context, name string) (fs.Node, error) {
 			Str("parent", n.Name).
 			Str("name", name).
 			Msg("Lookup failed: not found")
+
+		// Record failed lookup metric
+		if lookupErrorsCounter != nil {
+			lookupErrorsCounter.Add(ctx, 1)
+		}
+
 		return nil, fuse.Errno(syscall.ENOENT)
+	}
+
+	// Record successful lookup metric
+	if lookupCounter != nil {
+		lookupCounter.Add(ctx, 1)
 	}
 
 	span.SetAttributes(attribute.Int64("child.inode", int64(child.ID)))
@@ -241,6 +252,14 @@ func (fh *FileHandle) Read(ctx context.Context, req *fuse.ReadRequest, resp *fus
 
 	span.SetAttributes(attribute.Int("bytes_read", len(resp.Data)))
 	span.SetStatus(codes.Ok, "Read successful")
+
+	// Record read metrics
+	if readCounter != nil {
+		readCounter.Add(ctx, 1)
+	}
+	if readBytesCounter != nil {
+		readBytesCounter.Add(ctx, int64(len(resp.Data)))
+	}
 
 	readLogger.Debug().
 		Str("file", fh.node.Name).

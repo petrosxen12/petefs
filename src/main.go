@@ -72,13 +72,24 @@ func main() {
 
 	// Initialize OpenTelemetry tracing
 	ctx := context.Background()
-	shutdown, err := initTracing(ctx)
+	shutdownTracing, err := initTracing(ctx)
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to initialize tracing")
 	}
 	defer func() {
-		if err := shutdown(ctx); err != nil {
+		if err := shutdownTracing(ctx); err != nil {
 			log.Error().Err(err).Msg("Error shutting down tracer provider")
+		}
+	}()
+
+	// Initialize Prometheus metrics
+	shutdownMetrics, err := initMetrics(ctx)
+	if err != nil {
+		log.Fatal().Err(err).Msg("Failed to initialize metrics")
+	}
+	defer func() {
+		if err := shutdownMetrics(ctx); err != nil {
+			log.Error().Err(err).Msg("Error shutting down metrics provider")
 		}
 	}()
 
