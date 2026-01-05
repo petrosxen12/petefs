@@ -47,17 +47,51 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 		return nil, nil, fuse.Errno(syscall.ENOTDIR)
 	}
 
-	// Check if file already exists
-	if _, exists := n.Children[req.Name]; exists {
-		span.SetStatus(codes.Error, "file already exists")
+	// Get or create the extension directory
+	extension := getExtension(req.Name)
+	extDir, exists := n.Children[extension]
+
+	if !exists {
+		// Create extension directory
+		now := time.Now()
+		extDir = &Node{
+			ID:       nextInode(),
+			Name:     extension,
+			Mode:     os.ModeDir | 0755,
+			Size:     0,
+			ModTime:  now,
+			Parent:   n,
+			Children: make(map[string]*Node),
+			Content:  nil,
+		}
+		n.Children[extension] = extDir
+
+		writeLogger.Info().
+			Str("parent", n.Name).
+			Str("directory", extension).
+			Uint64("inode", extDir.ID).
+			Msg("Extension directory created successfully")
+	} else if !extDir.IsDir() {
+		// Handle collision: extension exists but is a file, not directory
+		span.SetStatus(codes.Error, "extension name collision")
 		writeLogger.Warn().
 			Str("parent", n.Name).
+			Str("name", extension).
+			Msg("Create failed: extension name exists but is not a directory")
+		return nil, nil, fuse.Errno(syscall.ENOTDIR)
+	}
+
+	// Check if file already exists in extension directory
+	if _, exists := extDir.Children[req.Name]; exists {
+		span.SetStatus(codes.Error, "file already exists")
+		writeLogger.Warn().
+			Str("parent", extDir.Name).
 			Str("file", req.Name).
 			Msg("Create failed: file already exists")
 		return nil, nil, fuse.Errno(syscall.EEXIST)
 	}
 
-	// Create new file node
+	// Create new file node in extension directory
 	now := time.Now()
 	file := &Node{
 		ID:       nextInode(),
@@ -65,13 +99,13 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 		Mode:     req.Mode & ^os.ModeDir, // Ensure it's NOT a directory
 		Size:     0,
 		ModTime:  now,
-		Parent:   n,
-		Children: nil,      // Files don't have children
-		Content:  []byte{}, // Empty file content
+		Parent:   extDir, // Parent is the extension directory
+		Children: nil,
+		Content:  []byte{},
 	}
 
-	// Add to directory's children
-	n.Children[req.Name] = file
+	// Add file to extension directory's children
+	extDir.Children[req.Name] = file
 
 	span.SetAttributes(attribute.Int64("file.inode", int64(file.ID)))
 	span.SetStatus(codes.Ok, "File created")
@@ -82,7 +116,7 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 	}
 
 	writeLogger.Info().
-		Str("parent", n.Name).
+		Str("extension_dir", extDir.Name).
 		Str("file", req.Name).
 		Uint64("inode", file.ID).
 		Msg("File created successfully")

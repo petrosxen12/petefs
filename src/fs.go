@@ -2,6 +2,8 @@ package main
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -71,6 +73,18 @@ func (n *Node) IsDir() bool {
 // IsFile returns true if this node is a regular file.
 func (n *Node) IsFile() bool {
 	return n.Mode.IsRegular()
+}
+
+// getExtension returns the directory name for a given filename based on its extension.
+// e.g., "hello.txt" -> "txt", "main.go" -> "go"
+// Files without extensions go to "other"
+func getExtension(filename string) string {
+	ext := filepath.Ext(filename)
+	if ext == "" {
+		return "other"
+	}
+	// Remove the leading dot from extension
+	return strings.TrimPrefix(ext, ".")
 }
 
 // ============================================================================
