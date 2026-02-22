@@ -48,7 +48,7 @@ Note: if the Grafana volume already exists, the stored password may differ.
 
 ## Storage Layer
 
-PeteFS now persists file content to disk through a `Storage` interface (`src/storage.go`).
+PeteFS persists file content to disk through a `Storage` interface (`src/storage.go`).
 
 - Current backend: local disk (`DiskStorage`)
 - Storage path: `PETEFS_DATA_DIR` (default `./.petefs-data`)
