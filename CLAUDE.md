@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-PeteFS is an in-memory FUSE (Filesystem in Userspace) filesystem written in Go. It mounts as a regular directory and supports read/write operations with automatic extension-based file organization (e.g., `file.txt` is stored under `txt/file.txt`; files without extensions go to `other/`).
+PeteFS is a FUSE (Filesystem in Userspace) filesystem written in Go. It mounts as a regular directory and supports read/write operations with automatic extension-based file organization (e.g., `file.txt` is stored under `txt/file.txt`; files without extensions go to `other/`).
+
+File content is kept in memory for active access and is also persisted to a disk-backed storage layer (`Storage` interface + `DiskStorage` backend).
 
 ## Build & Development Commands
 
@@ -50,6 +52,7 @@ Metrics endpoint: `http://localhost:2223/metrics`
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | http://localhost:4318 | Jaeger OTLP endpoint |
 | `PETEFS_METRICS` | true | Enable Prometheus metrics |
 | `PETEFS_METRICS_PORT` | 2223 | Prometheus metrics port |
+| `PETEFS_DATA_DIR` | `./.petefs-data` | Directory for disk-backed persisted file blobs |
 
 ## Architecture
 
@@ -57,18 +60,25 @@ All source is in `src/` under a single `main` package:
 
 - **main.go** — Entry point. Creates the filesystem, initializes logging/tracing/metrics, mounts via FUSE, handles graceful shutdown on signals.
 - **fs.go** — Core data structures: `Node` (unified inode for files and directories with `sync.RWMutex`), `FileHandle`, `FS` (root container). Atomic inode counter via `atomic.AddUint64`.
+- **storage.go** — Persistence abstraction (`Storage`) and disk-backed implementation (`DiskStorage`) storing one blob per inode on local disk.
 - **read.go** — FUSE read interfaces: `Attr`, `Open`, `Lookup`, `ReadDirAll`, `Read`. Each operation is wrapped in an OTEL span and records metrics.
-- **write.go** — FUSE write interfaces: `Create`, `Mkdir`, `Write`. File creation auto-organizes into extension subdirectories.
+- **write.go** — FUSE write interfaces: `Create`, `Mkdir`, `Write`. File creation auto-organizes into extension subdirectories and persists file content through the storage interface.
 - **logger.go** — Zerolog-based structured logging with component-scoped loggers (`fsLogger`, `readLogger`, `writeLogger`).
-- **otel.go** — OpenTelemetry tracing setup (Jaeger/stdout exporters) and Prometheus metrics (8 counters: lookups, reads, writes, creates, mkdirs, bytes read/written, errors).
+- **otel.go** — OpenTelemetry tracing setup (Jaeger/stdout exporters) and Prometheus metrics for filesystem operations plus storage backend counters/errors/bytes and latency histogram.
 
 ### Key Patterns
 
 - **FUSE interfaces**: `Node` implements `fs.Node`, `fs.HandleReadDirAller`, `fs.NodeStringLookuper`, `fs.NodeCreater`, `fs.NodeMkdirer`, `fs.NodeOpener`, `fs.HandleReader`, `fs.HandleWriter` from `bazil.org/fuse/fs`.
 - **Thread safety**: `sync.RWMutex` on every node — `RLock` for reads, `Lock` for writes.
 - **Error handling**: FUSE errors via `fuse.Errno(syscall.ENOENT)` etc.
-- **Observability**: Every filesystem operation creates an OTEL span with relevant attributes and increments Prometheus counters.
+- **Observability**: Filesystem operations create OTEL spans and Prometheus metrics; storage backend operations also emit Prometheus counters/errors/bytes and latency histogram labeled by backend/operation.
+- **Persistence behavior**: Reads currently serve from in-memory `Node.Content`; writes are mirrored to disk through `Storage`.
 
 ### Monitoring
 
-`docker-compose.yml` runs Prometheus + Grafana. Pre-configured dashboard in `grafana/dashboards/`. See `MONITORING.md` for Prometheus query examples and troubleshooting.
+`docker-compose.yml` runs Prometheus + Grafana. Pre-configured dashboard in `grafana/dashboards/` includes separate sections for filesystem/FUSE metrics and storage-layer metrics. See `MONITORING.md` for Prometheus query examples and troubleshooting.
+
+## Current Limitations
+
+- Disk persistence covers file content writes, but full filesystem metadata/tree restore on process startup is not implemented yet.
+- Grafana `admin/admin` credentials in `docker-compose.yml` only apply on first startup; existing `grafana-data` volume may retain an older password.
