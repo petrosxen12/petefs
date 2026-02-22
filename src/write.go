@@ -56,6 +56,7 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 		now := time.Now()
 		extDir = &Node{
 			ID:       nextInode(),
+			fs:       n.fs,
 			Name:     extension,
 			Mode:     os.ModeDir | 0755,
 			Size:     0,
@@ -95,6 +96,7 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 	now := time.Now()
 	file := &Node{
 		ID:       nextInode(),
+		fs:       n.fs,
 		Name:     req.Name,
 		Mode:     req.Mode & ^os.ModeDir, // Ensure it's NOT a directory
 		Size:     0,
@@ -106,6 +108,19 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 
 	// Add file to extension directory's children
 	extDir.Children[req.Name] = file
+
+	if n.fs != nil && n.fs.storage != nil {
+		if err := n.fs.storage.Write(file.ID, file.Content); err != nil {
+			delete(extDir.Children, req.Name)
+			span.SetStatus(codes.Error, "failed to persist file")
+			writeLogger.Error().
+				Err(err).
+				Str("file", req.Name).
+				Uint64("inode", file.ID).
+				Msg("Create failed: persistence error")
+			return nil, nil, fuse.Errno(syscall.EIO)
+		}
+	}
 
 	span.SetAttributes(attribute.Int64("file.inode", int64(file.ID)))
 	span.SetStatus(codes.Ok, "File created")
@@ -169,6 +184,7 @@ func (n *Node) Mkdir(ctx context.Context, req *fuse.MkdirRequest) (fs.Node, erro
 	now := time.Now()
 	newDir := &Node{
 		ID:       nextInode(),
+		fs:       n.fs,
 		Name:     req.Name,
 		Mode:     req.Mode | os.ModeDir, // Ensure it's a directory
 		Size:     0,
@@ -252,6 +268,18 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 
 	// Set response size to indicate how many bytes were written
 	resp.Size = len(req.Data)
+
+	if fh.node.fs != nil && fh.node.fs.storage != nil {
+		if err := fh.node.fs.storage.Write(fh.node.ID, fh.node.Content); err != nil {
+			span.SetStatus(codes.Error, "failed to persist write")
+			writeLogger.Error().
+				Err(err).
+				Str("file", fh.node.Name).
+				Uint64("inode", fh.node.ID).
+				Msg("Write failed: persistence error")
+			return fuse.Errno(syscall.EIO)
+		}
+	}
 
 	span.SetAttributes(
 		attribute.Int("bytes_written", resp.Size),

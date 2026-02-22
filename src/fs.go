@@ -34,6 +34,7 @@ var _ fs.HandleWriter = (*FileHandle)(nil)
 // Like the Linux kernel's inode, this single structure handles both types.
 type Node struct {
 	mu sync.RWMutex
+	fs *FS
 
 	// Metadata (common to files and directories)
 	ID      uint64      // inode number
@@ -57,8 +58,9 @@ type FileHandle struct {
 
 // FS is the filesystem implementation.
 type FS struct {
-	mu   sync.RWMutex
-	root *Node
+	mu      sync.RWMutex
+	root    *Node
+	storage Storage
 }
 
 // ============================================================================

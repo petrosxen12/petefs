@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -13,15 +14,25 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-func NewFS() *FS {
+func NewFS() (*FS, error) {
 	fsLogger.Info().Msg("Creating new filesystem")
 
 	now := time.Now()
-	fs := &FS{}
+	storageDir := os.Getenv("PETEFS_DATA_DIR")
+	if storageDir == "" {
+		storageDir = filepath.Join(".", ".petefs-data")
+	}
+	storage, err := NewDiskStorage(storageDir)
+	if err != nil {
+		return nil, err
+	}
+
+	fs := &FS{storage: storage}
 
 	// Create root directory node
 	rootDir := &Node{
 		ID:       1,
+		fs:       fs,
 		Name:     "/",
 		Mode:     os.ModeDir | 0755,
 		Size:     0,
@@ -34,6 +45,7 @@ func NewFS() *FS {
 	// Add a test directory to the root
 	testDir := &Node{
 		ID:       2,
+		fs:       fs,
 		Name:     "testdir",
 		Mode:     os.ModeDir | 0755,
 		Size:     0,
@@ -48,6 +60,7 @@ func NewFS() *FS {
 	content := []byte("Hello, World!\n")
 	helloFile := &Node{
 		ID:       3,
+		fs:       fs,
 		Name:     "hello.txt",
 		Mode:     0644, // Regular file mode
 		Size:     uint64(len(content)),
@@ -63,7 +76,12 @@ func NewFS() *FS {
 		Msg("Created root directory")
 
 	fs.root = rootDir
-	return fs
+	if err := fs.storage.Write(helloFile.ID, helloFile.Content); err != nil {
+		return nil, err
+	}
+
+	fsLogger.Info().Str("storage_dir", storageDir).Msg("Disk persistence enabled")
+	return fs, nil
 }
 
 func main() {
@@ -140,7 +158,10 @@ func main() {
 	// Also ensure cleanup on normal exit
 	defer cleanup()
 
-	myfs := NewFS()
+	myfs, err := NewFS()
+	if err != nil {
+		log.Fatal().Err(err).Msg("Failed to initialize filesystem")
+	}
 	fmt.Printf("Filesystem mounted at: %s\n", mountpoint)
 	fsLogger.Info().Msg("Press Ctrl+C to unmount and exit")
 

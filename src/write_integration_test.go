@@ -1,0 +1,92 @@
+package main
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+
+	"bazil.org/fuse"
+	"go.opentelemetry.io/otel/trace/noop"
+)
+
+func TestCreateAndWritePersistsToDisk(t *testing.T) {
+	// Use no-op tracers so handler methods can run without full OTel init.
+	noopTracer := noop.NewTracerProvider().Tracer("test")
+	fsTracer = noopTracer
+	readTracer = noopTracer
+	writeTracer = noopTracer
+
+	storage, err := NewDiskStorage(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewDiskStorage() error = %v", err)
+	}
+
+	now := time.Now()
+	myFS := &FS{storage: storage}
+	root := &Node{
+		ID:       1,
+		fs:       myFS,
+		Name:     "/",
+		Mode:     os.ModeDir | 0o755,
+		ModTime:  now,
+		Children: map[string]*Node{},
+	}
+	myFS.root = root
+
+	createReq := &fuse.CreateRequest{
+		Name: "note.txt",
+		Mode: 0o644,
+	}
+	createResp := &fuse.CreateResponse{}
+
+	createdNode, createdHandle, err := root.Create(context.Background(), createReq, createResp)
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	fileNode, ok := createdNode.(*Node)
+	if !ok {
+		t.Fatalf("Create() returned unexpected node type %T", createdNode)
+	}
+	fileHandle, ok := createdHandle.(*FileHandle)
+	if !ok {
+		t.Fatalf("Create() returned unexpected handle type %T", createdHandle)
+	}
+
+	// Create should initialize an empty persisted file.
+	persistedPath := storage.pathFor(fileNode.ID)
+	data, err := os.ReadFile(persistedPath)
+	if err != nil {
+		t.Fatalf("reading persisted file after Create() failed: %v", err)
+	}
+	if len(data) != 0 {
+		t.Fatalf("expected empty persisted file after Create(), got %q", string(data))
+	}
+
+	writeReq := &fuse.WriteRequest{
+		Offset: 0,
+		Data:   []byte("hello disk"),
+	}
+	writeResp := &fuse.WriteResponse{}
+
+	if err := fileHandle.Write(context.Background(), writeReq, writeResp); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	if writeResp.Size != len(writeReq.Data) {
+		t.Fatalf("Write() response size = %d, want %d", writeResp.Size, len(writeReq.Data))
+	}
+
+	// Assert in-memory content and persisted content both reflect the write.
+	if got := string(fileNode.Content); got != "hello disk" {
+		t.Fatalf("in-memory content = %q, want %q", got, "hello disk")
+	}
+
+	data, err = os.ReadFile(persistedPath)
+	if err != nil {
+		t.Fatalf("reading persisted file after Write() failed: %v", err)
+	}
+	if got := string(data); got != "hello disk" {
+		t.Fatalf("persisted content = %q, want %q", got, "hello disk")
+	}
+}
