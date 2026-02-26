@@ -44,6 +44,8 @@ Metrics endpoint: `http://localhost:2223/metrics`
 
 ### Environment Variables
 
+Runtime configuration is loaded via Viper (env-backed in current setup).
+
 | Variable | Default | Description |
 |---|---|---|
 | `PETEFS_LOG_LEVEL` | info | Logging level (debug, info, warn, error, silent) |

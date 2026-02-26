@@ -3,9 +3,9 @@ package main
 import (
 	"context"
 	"net/http"
-	"os"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/spf13/viper"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/exporters/prometheus"
@@ -53,8 +53,10 @@ var (
 //	PETEFS_TRACE_STDOUT=true    - Use stdout exporter instead of Jaeger (for debugging)
 //	OTEL_EXPORTER_OTLP_ENDPOINT - Override Jaeger endpoint (default: http://localhost:4318)
 func initTracing(ctx context.Context) (func(context.Context) error, error) {
+	ensureConfig()
+
 	// Check if tracing is disabled
-	if os.Getenv("PETEFS_TRACING") == "false" {
+	if !viper.GetBool("PETEFS_TRACING") {
 		fsLogger.Info().Msg("OpenTelemetry tracing disabled")
 		// Create no-op tracers
 		noopTracer := otel.Tracer("noop")
@@ -68,17 +70,14 @@ func initTracing(ctx context.Context) (func(context.Context) error, error) {
 	var exporter sdktrace.SpanExporter
 	var err error
 
-	if os.Getenv("PETEFS_TRACE_STDOUT") == "true" {
+	if viper.GetBool("PETEFS_TRACE_STDOUT") {
 		// Stdout exporter for debugging
 		fsLogger.Info().Msg("Using stdout trace exporter")
 		exporter, err = stdouttrace.New(stdouttrace.WithPrettyPrint())
 	} else {
 		// OTLP exporter for Jaeger (default)
 		// Jaeger natively supports OTLP on port 4318
-		endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
-		if endpoint == "" {
-			endpoint = "http://localhost:4318"
-		}
+		endpoint := viper.GetString("OTEL_EXPORTER_OTLP_ENDPOINT")
 
 		fsLogger.Info().
 			Str("endpoint", endpoint).
@@ -137,8 +136,10 @@ func initTracing(ctx context.Context) (func(context.Context) error, error) {
 //	PETEFS_METRICS=false - Disable metrics completely
 //	PETEFS_METRICS_PORT  - Override metrics port (default: 2223)
 func initMetrics(ctx context.Context) (func(context.Context) error, error) {
+	ensureConfig()
+
 	// Check if metrics are disabled
-	if os.Getenv("PETEFS_METRICS") == "false" {
+	if !viper.GetBool("PETEFS_METRICS") {
 		fsLogger.Info().Msg("Prometheus metrics disabled")
 		return func(ctx context.Context) error { return nil }, nil
 	}
@@ -311,10 +312,7 @@ func initMetrics(ctx context.Context) (func(context.Context) error, error) {
 	}
 
 	// Start HTTP server for Prometheus metrics
-	port := os.Getenv("PETEFS_METRICS_PORT")
-	if port == "" {
-		port = "2223"
-	}
+	port := viper.GetString("PETEFS_METRICS_PORT")
 
 	go func() {
 		http.Handle("/metrics", promhttp.Handler())

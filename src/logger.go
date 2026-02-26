@@ -6,6 +6,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"github.com/spf13/viper"
 )
 
 // Component-specific loggers for better organization
@@ -22,6 +23,8 @@ var (
 //   - warn:  Show warnings and errors only
 //   - error: Show errors only
 func initLogger() {
+	ensureConfig()
+
 	// Configure pretty console output with colors
 	output := zerolog.ConsoleWriter{
 		Out:        os.Stderr,
@@ -30,7 +33,7 @@ func initLogger() {
 	}
 
 	// Set log level from environment variable (default: info)
-	logLevel := strings.ToLower(os.Getenv("PETEFS_LOG_LEVEL"))
+	logLevel := strings.ToLower(viper.GetString("PETEFS_LOG_LEVEL"))
 	var level zerolog.Level
 
 	switch logLevel {

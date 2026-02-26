@@ -5,27 +5,25 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
 	"github.com/rs/zerolog/log"
+	"github.com/spf13/viper"
 )
 
 func NewFS() (*FS, error) {
 	fsLogger.Info().Msg("Creating new filesystem")
 
 	now := time.Now()
+	ensureConfig()
 	metadataCfg, err := LoadMetadataConfigFromEnv()
 	if err != nil {
 		return nil, err
 	}
-	storageDir := os.Getenv("PETEFS_DATA_DIR")
-	if storageDir == "" {
-		storageDir = filepath.Join(".", ".petefs-data")
-	}
+	storageDir := viper.GetString("PETEFS_DATA_DIR")
 	storage, err := NewDiskStorage(storageDir)
 	if err != nil {
 		return nil, err

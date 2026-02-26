@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/spf13/viper"
 )
 
 type MetadataBackend string
@@ -73,14 +75,16 @@ func (m *MemoryMetadataStore) UpdateFileAfterWrite(ctx context.Context, inodeID 
 }
 
 func LoadMetadataConfigFromEnv() (MetadataConfig, error) {
-	raw := strings.TrimSpace(strings.ToLower(os.Getenv("PETEFS_METADATA_BACKEND")))
+	ensureConfig()
+
+	raw := strings.TrimSpace(strings.ToLower(viper.GetString("PETEFS_METADATA_BACKEND")))
 	if raw == "" {
 		raw = string(MetadataBackendMemory)
 	}
 
 	cfg := MetadataConfig{
 		Backend:     MetadataBackend(raw),
-		PostgresDSN: strings.TrimSpace(os.Getenv("PETEFS_PG_DSN")),
+		PostgresDSN: strings.TrimSpace(viper.GetString("PETEFS_PG_DSN")),
 	}
 
 	switch cfg.Backend {
