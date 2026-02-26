@@ -84,3 +84,7 @@ task check
 task observability:start
 task observability:stop
 ```
+
+## Configuration
+
+Runtime configuration is loaded with Viper from environment variables (for example `PETEFS_DATA_DIR`, `PETEFS_METADATA_BACKEND`, `PETEFS_PG_DSN`, and observability flags).
