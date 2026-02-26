@@ -18,6 +18,10 @@ func NewFS() (*FS, error) {
 	fsLogger.Info().Msg("Creating new filesystem")
 
 	now := time.Now()
+	metadataCfg, err := LoadMetadataConfigFromEnv()
+	if err != nil {
+		return nil, err
+	}
 	storageDir := os.Getenv("PETEFS_DATA_DIR")
 	if storageDir == "" {
 		storageDir = filepath.Join(".", ".petefs-data")
@@ -27,7 +31,30 @@ func NewFS() (*FS, error) {
 		return nil, err
 	}
 
-	fs := &FS{storage: storage}
+	metadataStore, err := NewMetadataStore(metadataCfg)
+	if err != nil {
+		return nil, err
+	}
+
+	fs := &FS{storage: storage, metadata: metadataStore}
+	if err := fs.metadata.Init(context.Background()); err != nil {
+		return nil, err
+	}
+	fsLogger.Info().
+		Str("backend", fs.metadata.Backend()).
+		Msg("Metadata backend initialized")
+
+	if fs.usesPostgresMetadata() {
+		root, err := fs.metadata.LoadTree(context.Background(), fs)
+		if err != nil {
+			return nil, err
+		}
+		fs.root = root
+		fsLogger.Info().
+			Str("storage_dir", storageDir).
+			Msg("Disk persistence enabled")
+		return fs, nil
+	}
 
 	// Create root directory node
 	rootDir := &Node{
