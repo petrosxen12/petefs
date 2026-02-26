@@ -54,8 +54,25 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 	if !exists {
 		// Create extension directory
 		now := time.Now()
+		extDirID, err := n.fs.allocateInodeID(ctx)
+		if err != nil {
+			span.SetStatus(codes.Error, "failed to allocate inode")
+			writeLogger.Error().Err(err).Msg("Create failed: inode allocation error")
+			return nil, nil, fuse.Errno(syscall.EIO)
+		}
+		if n.fs.usesPostgresMetadata() {
+			if err := n.fs.metadata.CreateDir(ctx, n.ID, extension, 0o755, extDirID, now); err != nil {
+				span.SetStatus(codes.Error, "failed to persist extension directory")
+				writeLogger.Error().
+					Err(err).
+					Str("parent", n.Name).
+					Str("directory", extension).
+					Msg("Create failed: extension metadata create error")
+				return nil, nil, fuseErrFromMetadataErr(err)
+			}
+		}
 		extDir = &Node{
-			ID:       nextInode(),
+			ID:       extDirID,
 			fs:       n.fs,
 			Name:     extension,
 			Mode:     os.ModeDir | 0755,
@@ -94,8 +111,14 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 
 	// Create new file node in extension directory
 	now := time.Now()
+	fileID, err := n.fs.allocateInodeID(ctx)
+	if err != nil {
+		span.SetStatus(codes.Error, "failed to allocate inode")
+		writeLogger.Error().Err(err).Msg("Create failed: inode allocation error")
+		return nil, nil, fuse.Errno(syscall.EIO)
+	}
 	file := &Node{
-		ID:       nextInode(),
+		ID:       fileID,
 		fs:       n.fs,
 		Name:     req.Name,
 		Mode:     req.Mode & ^os.ModeDir, // Ensure it's NOT a directory
@@ -107,11 +130,8 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 	}
 
 	// Add file to extension directory's children
-	extDir.Children[req.Name] = file
-
 	if n.fs != nil && n.fs.storage != nil {
 		if err := n.fs.storage.Write(file.ID, file.Content); err != nil {
-			delete(extDir.Children, req.Name)
 			span.SetStatus(codes.Error, "failed to persist file")
 			writeLogger.Error().
 				Err(err).
@@ -121,6 +141,22 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 			return nil, nil, fuse.Errno(syscall.EIO)
 		}
 	}
+	if n.fs.usesPostgresMetadata() {
+		if err := n.fs.metadata.CreateFile(ctx, extDir.ID, req.Name, req.Mode, file.ID, now, "disk", n.fs.blobKeyForInode(file.ID)); err != nil {
+			if n.fs.storage != nil {
+				_ = n.fs.storage.Delete(file.ID)
+			}
+			span.SetStatus(codes.Error, "failed to persist metadata")
+			writeLogger.Error().
+				Err(err).
+				Str("file", req.Name).
+				Uint64("inode", file.ID).
+				Msg("Create failed: metadata persistence error")
+			return nil, nil, fuseErrFromMetadataErr(err)
+		}
+	}
+
+	extDir.Children[req.Name] = file
 
 	span.SetAttributes(attribute.Int64("file.inode", int64(file.ID)))
 	span.SetStatus(codes.Ok, "File created")
@@ -182,8 +218,23 @@ func (n *Node) Mkdir(ctx context.Context, req *fuse.MkdirRequest) (fs.Node, erro
 
 	// Create new directory node
 	now := time.Now()
+	newDirID, err := n.fs.allocateInodeID(ctx)
+	if err != nil {
+		writeLogger.Error().Err(err).Msg("Mkdir failed: inode allocation error")
+		return nil, fuse.Errno(syscall.EIO)
+	}
+	if n.fs.usesPostgresMetadata() {
+		if err := n.fs.metadata.CreateDir(ctx, n.ID, req.Name, req.Mode, newDirID, now); err != nil {
+			writeLogger.Error().
+				Err(err).
+				Str("parent", n.Name).
+				Str("directory", req.Name).
+				Msg("Mkdir failed: metadata persistence error")
+			return nil, fuseErrFromMetadataErr(err)
+		}
+	}
 	newDir := &Node{
-		ID:       nextInode(),
+		ID:       newDirID,
 		fs:       n.fs,
 		Name:     req.Name,
 		Mode:     req.Mode | os.ModeDir, // Ensure it's a directory
@@ -278,6 +329,17 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 				Uint64("inode", fh.node.ID).
 				Msg("Write failed: persistence error")
 			return fuse.Errno(syscall.EIO)
+		}
+	}
+	if fh.node.fs != nil && fh.node.fs.usesPostgresMetadata() {
+		if err := fh.node.fs.metadata.UpdateFileAfterWrite(ctx, fh.node.ID, fh.node.Size, fh.node.ModTime); err != nil {
+			span.SetStatus(codes.Error, "failed to persist write metadata")
+			writeLogger.Error().
+				Err(err).
+				Str("file", fh.node.Name).
+				Uint64("inode", fh.node.ID).
+				Msg("Write failed: metadata persistence error (blob may be newer than metadata)")
+			return fuseErrFromMetadataErr(err)
 		}
 	}
 
