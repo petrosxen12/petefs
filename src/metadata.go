@@ -27,7 +27,7 @@ var (
 )
 
 type MetadataConfig struct {
-	Backend    MetadataBackend
+	Backend     MetadataBackend
 	PostgresDSN string
 }
 
@@ -55,7 +55,7 @@ type MetadataStore interface {
 type MemoryMetadataStore struct{}
 
 func (m *MemoryMetadataStore) Init(ctx context.Context) error { return nil }
-func (m *MemoryMetadataStore) Backend() string               { return string(MetadataBackendMemory) }
+func (m *MemoryMetadataStore) Backend() string                { return string(MetadataBackendMemory) }
 func (m *MemoryMetadataStore) LoadTree(ctx context.Context, f *FS) (*Node, error) {
 	return nil, ErrMetadataUnimplemented
 }
@@ -79,7 +79,7 @@ func LoadMetadataConfigFromEnv() (MetadataConfig, error) {
 	}
 
 	cfg := MetadataConfig{
-		Backend:    MetadataBackend(raw),
+		Backend:     MetadataBackend(raw),
 		PostgresDSN: strings.TrimSpace(os.Getenv("PETEFS_PG_DSN")),
 	}
 
@@ -101,7 +101,7 @@ func NewMetadataStore(cfg MetadataConfig) (MetadataStore, error) {
 	case MetadataBackendMemory:
 		return &MemoryMetadataStore{}, nil
 	case MetadataBackendPostgres:
-		return nil, fmt.Errorf("%w: postgres metadata backend will be added in a follow-up commit", ErrMetadataUnimplemented)
+		return NewPostgresMetadataStore(cfg.PostgresDSN)
 	default:
 		return nil, fmt.Errorf("%w: %q", ErrMetadataUnsupportedBackend, cfg.Backend)
 	}

@@ -27,18 +27,21 @@ var (
 
 // Metrics for filesystem operations
 var (
-	lookupCounter        metric.Int64Counter
-	lookupErrorsCounter  metric.Int64Counter
-	readCounter          metric.Int64Counter
-	readBytesCounter     metric.Int64Counter
-	writeCounter         metric.Int64Counter
-	writeBytesCounter    metric.Int64Counter
-	createCounter        metric.Int64Counter
-	mkdirCounter         metric.Int64Counter
-	storageOpsCounter    metric.Int64Counter
-	storageBytesCounter  metric.Int64Counter
-	storageErrorsCounter metric.Int64Counter
-	storageLatencyHist   metric.Float64Histogram
+	lookupCounter         metric.Int64Counter
+	lookupErrorsCounter   metric.Int64Counter
+	readCounter           metric.Int64Counter
+	readBytesCounter      metric.Int64Counter
+	writeCounter          metric.Int64Counter
+	writeBytesCounter     metric.Int64Counter
+	createCounter         metric.Int64Counter
+	mkdirCounter          metric.Int64Counter
+	storageOpsCounter     metric.Int64Counter
+	storageBytesCounter   metric.Int64Counter
+	storageErrorsCounter  metric.Int64Counter
+	storageLatencyHist    metric.Float64Histogram
+	metadataOpsCounter    metric.Int64Counter
+	metadataErrorsCounter metric.Int64Counter
+	metadataLatencyHist   metric.Float64Histogram
 )
 
 // initTracing sets up OpenTelemetry tracing with OTLP exporter for Jaeger.
@@ -274,6 +277,33 @@ func initMetrics(ctx context.Context) (func(context.Context) error, error) {
 	storageLatencyHist, err = meter.Float64Histogram(
 		"petefs.storage.latency",
 		metric.WithDescription("Storage backend operation latency"),
+		metric.WithUnit("s"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	metadataOpsCounter, err = meter.Int64Counter(
+		"petefs.metadata.operations",
+		metric.WithDescription("Total metadata backend operations"),
+		metric.WithUnit("{operation}"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	metadataErrorsCounter, err = meter.Int64Counter(
+		"petefs.metadata.errors",
+		metric.WithDescription("Total metadata backend errors"),
+		metric.WithUnit("{error}"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	metadataLatencyHist, err = meter.Float64Histogram(
+		"petefs.metadata.latency",
+		metric.WithDescription("Metadata backend operation latency"),
 		metric.WithUnit("s"),
 	)
 	if err != nil {
