@@ -41,7 +41,7 @@ func TestMemoryMetadataStoreInit(t *testing.T) {
 	if err := store.Init(context.Background()); err != nil {
 		t.Fatalf("Init() error = %v", err)
 	}
-	if got := store.Backend(); got != string(MetadataBackendMemory) {
-		t.Fatalf("Backend() = %q, want %q", got, string(MetadataBackendMemory))
+	if got := store.Backend(); got != MetadataBackendMemory {
+		t.Fatalf("Backend() = %q, want %q", got, MetadataBackendMemory)
 	}
 }

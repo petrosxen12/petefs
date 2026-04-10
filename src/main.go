@@ -39,7 +39,7 @@ func NewFS() (*FS, error) {
 		return nil, err
 	}
 	fsLogger.Info().
-		Str("backend", fs.metadata.Backend()).
+		Str("backend", string(fs.metadata.Backend())).
 		Msg("Metadata backend initialized")
 
 	if fs.usesPostgresMetadata() {

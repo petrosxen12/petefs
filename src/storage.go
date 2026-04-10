@@ -33,7 +33,7 @@ func NewDiskStorage(baseDir string) (*DiskStorage, error) {
 }
 
 func (d *DiskStorage) pathFor(nodeID uint64) string {
-	return filepath.Join(d.baseDir, fmt.Sprintf("%d.bin", nodeID))
+	return filepath.Join(d.baseDir, blobKeyForInode(nodeID))
 }
 
 func (d *DiskStorage) Write(nodeID uint64, content []byte) error {

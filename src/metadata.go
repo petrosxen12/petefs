@@ -33,20 +33,9 @@ type MetadataConfig struct {
 	PostgresDSN string
 }
 
-type MetadataInodeRecord struct {
-	ID             uint64
-	Kind           string
-	Name           string
-	Mode           os.FileMode
-	Size           uint64
-	ModTime        time.Time
-	ContentBackend string
-	ContentKey     string
-}
-
 type MetadataStore interface {
 	Init(ctx context.Context) error
-	Backend() string
+	Backend() MetadataBackend
 	LoadTree(ctx context.Context, f *FS) (*Node, error)
 	AllocateInodeID(ctx context.Context) (uint64, error)
 	CreateDir(ctx context.Context, parentID uint64, name string, mode os.FileMode, inodeID uint64, now time.Time) error
@@ -57,7 +46,7 @@ type MetadataStore interface {
 type MemoryMetadataStore struct{}
 
 func (m *MemoryMetadataStore) Init(ctx context.Context) error { return nil }
-func (m *MemoryMetadataStore) Backend() string                { return string(MetadataBackendMemory) }
+func (m *MemoryMetadataStore) Backend() MetadataBackend       { return MetadataBackendMemory }
 func (m *MemoryMetadataStore) LoadTree(ctx context.Context, f *FS) (*Node, error) {
 	return nil, ErrMetadataUnimplemented
 }

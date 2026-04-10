@@ -63,9 +63,9 @@ type FileHandle struct {
 
 // FS is the filesystem implementation.
 type FS struct {
-	mu      sync.RWMutex
-	root    *Node
-	storage Storage
+	mu       sync.RWMutex
+	root     *Node
+	storage  Storage
 	metadata MetadataStore
 }
 
@@ -109,17 +109,17 @@ func (f *FS) Root() (fs.Node, error) {
 }
 
 func (f *FS) usesPostgresMetadata() bool {
-	return f != nil && f.metadata != nil && f.metadata.Backend() == string(MetadataBackendPostgres)
+	return f != nil && f.metadata != nil && f.metadata.Backend() == MetadataBackendPostgres
 }
 
 func (f *FS) allocateInodeID(ctx context.Context) (uint64, error) {
-	if f != nil && f.usesPostgresMetadata() {
+	if f.usesPostgresMetadata() {
 		return f.metadata.AllocateInodeID(ctx)
 	}
 	return nextInode(), nil
 }
 
-func (f *FS) blobKeyForInode(id uint64) string {
+func blobKeyForInode(id uint64) string {
 	return fmt.Sprintf("%d.bin", id)
 }
 

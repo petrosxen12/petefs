@@ -27,7 +27,7 @@ func NewPostgresMetadataStore(dsn string) (*PostgresMetadataStore, error) {
 	return &PostgresMetadataStore{db: db}, nil
 }
 
-func (p *PostgresMetadataStore) Backend() string { return string(MetadataBackendPostgres) }
+func (p *PostgresMetadataStore) Backend() MetadataBackend { return MetadataBackendPostgres }
 
 func (p *PostgresMetadataStore) Init(ctx context.Context) error {
 	return p.withMetrics(ctx, "init", func(ctx context.Context) error {
@@ -126,55 +126,44 @@ func (p *PostgresMetadataStore) AllocateInodeID(ctx context.Context) (uint64, er
 	return uint64(id), nil
 }
 
+func (p *PostgresMetadataStore) createInodeEntry(ctx context.Context, parentID uint64, name string, mode os.FileMode, inodeID uint64, now time.Time, isDir bool, backend, key string) error {
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	ts := now.UTC()
+	var inodeInsert string
+	var inodeArgs []any
+	if isDir {
+		inodeInsert = `insert into inodes (id, kind, mode, size, mtime, ctime, atime, version, created_at, updated_at)
+			values ($1, 'dir', $2, 0, $3, $3, $3, 1, $3, $3)`
+		inodeArgs = []any{int64(inodeID), int64(mode | os.ModeDir), ts}
+	} else {
+		inodeInsert = `insert into inodes (id, kind, mode, size, mtime, ctime, atime, content_backend, content_key, version, created_at, updated_at)
+			values ($1, 'file', $2, 0, $3, $3, $3, $4, $5, 1, $3, $3)`
+		inodeArgs = []any{int64(inodeID), int64(mode &^ os.ModeDir), ts, backend, key}
+	}
+	if _, err := tx.ExecContext(ctx, inodeInsert, inodeArgs...); err != nil {
+		return classifyMetadataErr(err)
+	}
+	if _, err := tx.ExecContext(ctx, `insert into dir_entries (parent_inode_id, name, child_inode_id) values ($1, $2, $3)`,
+		int64(parentID), name, int64(inodeID)); err != nil {
+		return classifyMetadataErr(err)
+	}
+	return tx.Commit()
+}
+
 func (p *PostgresMetadataStore) CreateDir(ctx context.Context, parentID uint64, name string, mode os.FileMode, inodeID uint64, now time.Time) error {
 	return p.withMetrics(ctx, "create_dir", func(ctx context.Context) error {
-		tx, err := p.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-
-		ts := now.UTC()
-		if _, err := tx.ExecContext(ctx, `insert into inodes (id, kind, mode, size, mtime, ctime, atime, version, created_at, updated_at)
-			values ($1, 'dir', $2, 0, $3, $3, $3, 1, $3, $3)`,
-			int64(inodeID), int64(mode|os.ModeDir), ts); err != nil {
-			return classifyMetadataErr(err)
-		}
-		if _, err := tx.ExecContext(ctx, `insert into dir_entries (parent_inode_id, name, child_inode_id) values ($1, $2, $3)`,
-			int64(parentID), name, int64(inodeID)); err != nil {
-			return classifyMetadataErr(err)
-		}
-
-		if err := tx.Commit(); err != nil {
-			return err
-		}
-		return nil
+		return p.createInodeEntry(ctx, parentID, name, mode, inodeID, now, true, "", "")
 	})
 }
 
 func (p *PostgresMetadataStore) CreateFile(ctx context.Context, parentID uint64, name string, mode os.FileMode, inodeID uint64, now time.Time, backend, key string) error {
 	return p.withMetrics(ctx, "create_file", func(ctx context.Context) error {
-		tx, err := p.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-
-		ts := now.UTC()
-		if _, err := tx.ExecContext(ctx, `insert into inodes (id, kind, mode, size, mtime, ctime, atime, content_backend, content_key, version, created_at, updated_at)
-			values ($1, 'file', $2, 0, $3, $3, $3, $4, $5, 1, $3, $3)`,
-			int64(inodeID), int64(mode&^os.ModeDir), ts, backend, key); err != nil {
-			return classifyMetadataErr(err)
-		}
-		if _, err := tx.ExecContext(ctx, `insert into dir_entries (parent_inode_id, name, child_inode_id) values ($1, $2, $3)`,
-			int64(parentID), name, int64(inodeID)); err != nil {
-			return classifyMetadataErr(err)
-		}
-
-		if err := tx.Commit(); err != nil {
-			return err
-		}
-		return nil
+		return p.createInodeEntry(ctx, parentID, name, mode, inodeID, now, false, backend, key)
 	})
 }
 
@@ -198,27 +187,62 @@ func (p *PostgresMetadataStore) UpdateFileAfterWrite(ctx context.Context, inodeI
 	})
 }
 
+// LoadTree reconstructs the full in-memory filesystem tree from postgres.
+// It runs once at startup and follows four phases:
+//
+//  1. fetchTreeData  — bulk-load all inodes, dir_entries, and root ID from postgres.
+//  2. buildNodes     — create disconnected Node structs; load file content from disk.
+//  3. wireTree       — apply dir_entry edges to connect parent→child relationships.
+//  4. syncInodeCounter — advance the global atomic counter past any restored ID.
+//
+// Known inefficiencies (acceptable for MVP, tracked for follow-up):
+//   - Phase 1 loads the entire dataset into memory with no pagination.
+//     A JOIN between inodes and dir_entries would halve the round-trips.
+//   - Phase 2 reads each file's blob from disk sequentially (N disk reads).
+//     Parallelizing with a bounded goroutine pool would speed up startup.
+//   - Phase 4 only exists because the global inodeCounter and the postgres
+//     sequence are two independent allocators. A cleaner fix is to fence off
+//     nextInode() entirely in postgres mode.
 func (p *PostgresMetadataStore) LoadTree(ctx context.Context, f *FS) (*Node, error) {
-	type inodeRow struct {
-		ID             int64
-		Kind           string
-		Mode           int64
-		Size           int64
-		Mtime          time.Time
-		ContentBackend sql.NullString
-		ContentKey     sql.NullString
-	}
-	type edgeRow struct {
-		Parent int64
-		Name   string
-		Child  int64
+	rootID, inodeRows, edgeRows, err := p.fetchTreeData(ctx)
+	if err != nil {
+		return nil, err
 	}
 
-	var rootID int64
-	var inodeRows []inodeRow
-	var edgeRows []edgeRow
+	nodes, err := buildNodes(inodeRows, f)
+	if err != nil {
+		return nil, err
+	}
 
-	err := p.withMetrics(ctx, "load_tree", func(ctx context.Context) error {
+	root, err := wireTree(nodes, edgeRows, rootID)
+	if err != nil {
+		return nil, err
+	}
+
+	syncInodeCounter(nodes, rootID)
+	return root, nil
+}
+
+type inodeRow struct {
+	ID             int64
+	Kind           string
+	Mode           int64
+	Size           int64
+	Mtime          time.Time
+	ContentBackend sql.NullString
+	ContentKey     sql.NullString
+}
+
+type edgeRow struct {
+	Parent int64
+	Name   string
+	Child  int64
+}
+
+// fetchTreeData bulk-loads the root inode ID, all inode rows, and all directory
+// edges from postgres in three sequential queries.
+func (p *PostgresMetadataStore) fetchTreeData(ctx context.Context) (rootID int64, inodeRows []inodeRow, edgeRows []edgeRow, err error) {
+	err = p.withMetrics(ctx, "load_tree", func(ctx context.Context) error {
 		if err := p.db.QueryRowContext(ctx, `select root_inode_id from fs_meta where id = 1`).Scan(&rootID); err != nil {
 			return classifyMetadataErr(err)
 		}
@@ -253,19 +277,21 @@ func (p *PostgresMetadataStore) LoadTree(ctx context.Context, f *FS) (*Node, err
 		}
 		return edgeRowsDB.Err()
 	})
-	if err != nil {
-		return nil, err
-	}
+	return rootID, inodeRows, edgeRows, err
+}
 
-	nodes := make(map[int64]*Node, len(inodeRows))
-	for _, r := range inodeRows {
+// buildNodes creates a disconnected Node for each inode row. Directories get an
+// empty Children map; files get their content loaded from disk storage.
+func buildNodes(rows []inodeRow, f *FS) (map[int64]*Node, error) {
+	nodes := make(map[int64]*Node, len(rows))
+	for _, r := range rows {
 		mode := os.FileMode(r.Mode)
 		node := &Node{
 			ID:       uint64(r.ID),
 			fs:       f,
 			Name:     "",
 			Mode:     mode,
-			Size:     uint64(maxInt64(r.Size, 0)),
+			Size:     uint64(max(r.Size, 0)),
 			ModTime:  r.Mtime,
 			Children: nil,
 		}
@@ -286,8 +312,13 @@ func (p *PostgresMetadataStore) LoadTree(ctx context.Context, f *FS) (*Node, err
 		}
 		nodes[r.ID] = node
 	}
+	return nodes, nil
+}
 
-	for _, e := range edgeRows {
+// wireTree applies dir_entry edges to connect parent→child, then locates and
+// returns the root node.
+func wireTree(nodes map[int64]*Node, edges []edgeRow, rootID int64) (*Node, error) {
+	for _, e := range edges {
 		parent := nodes[e.Parent]
 		child := nodes[e.Child]
 		if parent == nil || child == nil {
@@ -307,8 +338,12 @@ func (p *PostgresMetadataStore) LoadTree(ctx context.Context, f *FS) (*Node, err
 	}
 	root.Name = "/"
 	root.Parent = nil
+	return root, nil
+}
 
-	// Keep inodeCounter ahead of restored IDs for memory-mode paths still using nextInode.
+// syncInodeCounter advances the global atomic inode counter past the highest
+// restored ID so that memory-mode paths calling nextInode() don't collide.
+func syncInodeCounter(nodes map[int64]*Node, rootID int64) {
 	var maxID uint64 = uint64(rootID)
 	for id := range nodes {
 		if uint64(id) > maxID {
@@ -324,13 +359,11 @@ func (p *PostgresMetadataStore) LoadTree(ctx context.Context, f *FS) (*Node, err
 			break
 		}
 	}
-
-	return root, nil
 }
 
 func (p *PostgresMetadataStore) withMetrics(ctx context.Context, operation string, fn func(context.Context) error) error {
 	start := time.Now()
-	attrs := metric.WithAttributes(attribute.String("operation", operation), attribute.String("backend", "postgres"))
+	attrs := metric.WithAttributes(attribute.String("operation", operation), attribute.String("backend", string(MetadataBackendPostgres)))
 	if metadataOpsCounter != nil {
 		metadataOpsCounter.Add(ctx, 1, attrs)
 	}
@@ -342,7 +375,7 @@ func (p *PostgresMetadataStore) withMetrics(ctx context.Context, operation strin
 		if metadataErrorsCounter != nil {
 			errAttrs := metric.WithAttributes(
 				attribute.String("operation", operation),
-				attribute.String("backend", "postgres"),
+				attribute.String("backend", string(MetadataBackendPostgres)),
 				attribute.String("error_class", metadataErrorClass(err)),
 			)
 			metadataErrorsCounter.Add(ctx, 1, errAttrs)
@@ -351,21 +384,18 @@ func (p *PostgresMetadataStore) withMetrics(ctx context.Context, operation strin
 	return err
 }
 
-func (p *PostgresMetadataStore) HealthCheck(ctx context.Context) error {
-	return p.withMetrics(ctx, "healthcheck", p.db.PingContext)
-}
-
 func classifyMetadataErr(err error) error {
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrMetadataNotFound
+		return fmt.Errorf("%w: %w", ErrMetadataNotFound, err)
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
+		// 23505 is the PostgreSQL error code for unique_violation (duplicate key)
 		if pgErr.Code == "23505" {
-			return ErrMetadataAlreadyExists
+			return fmt.Errorf("%w: %w", ErrMetadataAlreadyExists, err)
 		}
 	}
 	return err
@@ -382,11 +412,4 @@ func metadataErrorClass(err error) string {
 	default:
 		return "db"
 	}
-}
-
-func maxInt64(v, floor int64) int64 {
-	if v < floor {
-		return floor
-	}
-	return v
 }
