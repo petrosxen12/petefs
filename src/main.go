@@ -145,7 +145,7 @@ func mountAndServeFS(ctx context.Context, mountpoint string) error {
 		return fmt.Errorf("filesystem init failed: %w", err)
 	}
 
-	fmt.Printf("PeteFS %s mounted at: %s\n", version, mountpoint)
+	fmt.Printf("PeteFS %s mounted at: %s (metadata: %s)\n", version, mountpoint, myfs.metadata.Backend())
 	fsLogger.Info().Msg("Press Ctrl+C to unmount and exit")
 
 	if err := fs.Serve(c, myfs); err != nil {
