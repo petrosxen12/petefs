@@ -36,7 +36,12 @@ func (p *PostgresMetadataStore) Init(ctx context.Context) error {
 		}
 
 		stmts := []string{
+			// Auto-incrementing ID source for new inodes. Starts at 1000 to
+			// leave low IDs (like 1 for root) available for bootstrapping.
 			`create sequence if not exists inode_id_seq start with 1000`,
+
+			// One row per file or directory. The check constraint ensures
+			// directories never have blob pointers and files always do.
 			`create table if not exists inodes (
 				id bigint primary key,
 				kind text not null check (kind in ('file', 'dir')),
@@ -56,6 +61,9 @@ func (p *PostgresMetadataStore) Init(ctx context.Context) error {
 					(kind = 'file' and content_backend is not null and content_key is not null)
 				)
 			)`,
+
+			// Directory tree edges: "parent directory X contains child Y under name N".
+			// The unique(child_inode_id) constraint enforces a strict tree (no hard links).
 			`create table if not exists dir_entries (
 				parent_inode_id bigint not null references inodes(id) on delete cascade,
 				name text not null,
@@ -64,6 +72,9 @@ func (p *PostgresMetadataStore) Init(ctx context.Context) error {
 				primary key (parent_inode_id, name),
 				unique (child_inode_id)
 			)`,
+
+			// Singleton row (id=1) that stores the schema version and root inode pointer.
+			// Used at startup to verify compatibility and locate the root of the tree.
 			`create table if not exists fs_meta (
 				id smallint primary key default 1,
 				storage_format_version integer not null,
@@ -85,6 +96,7 @@ func (p *PostgresMetadataStore) Init(ctx context.Context) error {
 		}
 		defer tx.Rollback()
 
+		// Try to read the existing format version and root pointer.
 		var version int
 		var rootID int64
 		err = tx.QueryRowContext(ctx, `select storage_format_version, root_inode_id from fs_meta where id = 1`).Scan(&version, &rootID)
@@ -93,6 +105,8 @@ func (p *PostgresMetadataStore) Init(ctx context.Context) error {
 				return fmt.Errorf("read fs_meta: %w", err)
 			}
 
+			// Fresh database — no fs_meta row exists yet.
+			// Bootstrap the root directory (inode 1) and record the format version.
 			now := time.Now().UTC()
 			if _, err := tx.ExecContext(ctx, `insert into inodes (id, kind, mode, size, mtime, ctime, atime) values ($1, 'dir', $2, 0, $3, $3, $3) on conflict (id) do nothing`,
 				int64(1), int64(os.ModeDir|0o755), now); err != nil {
@@ -103,10 +117,12 @@ func (p *PostgresMetadataStore) Init(ctx context.Context) error {
 				return fmt.Errorf("insert fs_meta: %w", err)
 			}
 		} else if version != metadataFormatVersion {
+			// Existing database with an incompatible format — refuse to start.
 			return fmt.Errorf("%w: stored=%d supported=%d", ErrMetadataFormatUnsupported, version, metadataFormatVersion)
 		} else if rootID <= 0 {
 			return fmt.Errorf("invalid root inode id in fs_meta: %d", rootID)
 		}
+		// else: existing database with matching version — nothing to do.
 
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("commit metadata init tx: %w", err)
