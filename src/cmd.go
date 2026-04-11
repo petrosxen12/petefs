@@ -14,18 +14,7 @@ var rootCmd = &cobra.Command{
 by their extension. It supports in-memory and PostgreSQL metadata backends,
 disk-backed blob storage, and full observability via OpenTelemetry.`,
 	Args:    cobra.ExactArgs(1),
-	Version: version,
-	// TODO(human): Implement the RunE function for the root command.
-	// This function should:
-	//   1. Call initLogger(), initTracing(ctx), initMetrics(ctx) and defer their shutdowns
-	//   2. Get the mountpoint from args[0]
-	//   3. Mount the FUSE filesystem (fuse.Mount + fuse.Unmount cleanup)
-	//   4. Set up signal handling for graceful shutdown (SIGINT, SIGTERM)
-	//   5. Create the FS via NewFS() and serve it with fs.Serve
-	//
-	// Hint: most of the logic already exists in the current main() — you are
-	// migrating it into a Cobra RunE handler that returns an error instead of
-	// calling log.Fatal directly.
+	Version: VersionString(),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 
