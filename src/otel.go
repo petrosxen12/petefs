@@ -99,7 +99,7 @@ func initTracing(ctx context.Context) (func(context.Context) error, error) {
 		resource.NewWithAttributes(
 			"", // Empty schema URL to avoid conflicts
 			semconv.ServiceName("petefs"),
-			semconv.ServiceVersion("0.1.0"),
+			semconv.ServiceVersion(version),
 		),
 	)
 	if err != nil {
@@ -156,7 +156,7 @@ func initMetrics(ctx context.Context) (func(context.Context) error, error) {
 		resource.NewWithAttributes(
 			"",
 			semconv.ServiceName("petefs"),
-			semconv.ServiceVersion("0.1.0"),
+			semconv.ServiceVersion(version),
 		),
 	)
 	if err != nil {

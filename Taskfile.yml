@@ -5,6 +5,15 @@ vars:
   BUILD_DIR: build
   SRC_DIR: src
   MOUNT_POINT: /tmp/petefs_mount
+  VERSION: '{{default "dev" .VERSION}}'
+  COMMIT:
+    sh: git rev-parse --short HEAD 2>/dev/null || echo "unknown"
+  BUILD_DATE:
+    sh: date -u +%Y-%m-%dT%H:%M:%SZ
+  LDFLAGS: >-
+    -X main.version={{.VERSION}}
+    -X main.commit={{.COMMIT}}
+    -X main.buildDate={{.BUILD_DATE}}
 
 tasks:
   default:
@@ -37,7 +46,7 @@ tasks:
       - "../{{.BUILD_DIR}}/{{.BINARY_NAME}}"
     cmds:
       - mkdir -p ../{{.BUILD_DIR}}
-      - go build -o ../{{.BUILD_DIR}}/{{.BINARY_NAME}} .
+      - go build -ldflags '{{.LDFLAGS}}' -o ../{{.BUILD_DIR}}/{{.BINARY_NAME}} .
 
   build:debug:
     desc: Build the filesystem binary with debug symbols
