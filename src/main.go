@@ -10,11 +10,10 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
-	"github.com/rs/zerolog/log"
 	"github.com/spf13/viper"
 )
 
-func NewFS() (*FS, error) {
+func NewFS(ctx context.Context) (*FS, error) {
 	fsLogger.Info().Msg("Creating new filesystem")
 
 	now := time.Now()
@@ -35,7 +34,7 @@ func NewFS() (*FS, error) {
 	}
 
 	fs := &FS{storage: storage, metadata: metadataStore}
-	if err := fs.metadata.Init(context.Background()); err != nil {
+	if err := fs.metadata.Init(ctx); err != nil {
 		return nil, err
 	}
 	fsLogger.Info().
@@ -43,7 +42,7 @@ func NewFS() (*FS, error) {
 		Msg("Metadata backend initialized")
 
 	if fs.usesPostgresMetadata() {
-		root, err := fs.metadata.LoadTree(context.Background(), fs)
+		root, err := fs.metadata.LoadTree(ctx, fs)
 		if err != nil {
 			return nil, err
 		}
@@ -109,62 +108,23 @@ func NewFS() (*FS, error) {
 	return fs, nil
 }
 
-func main() {
-	// Initialize structured logging
-	initLogger()
-
-	// Initialize OpenTelemetry tracing
-	ctx := context.Background()
-	shutdownTracing, err := initTracing(ctx)
-	if err != nil {
-		log.Fatal().Err(err).Msg("Failed to initialize tracing")
-	}
-	defer func() {
-		if err := shutdownTracing(ctx); err != nil {
-			log.Error().Err(err).Msg("Error shutting down tracer provider")
-		}
-	}()
-
-	// Initialize Prometheus metrics
-	shutdownMetrics, err := initMetrics(ctx)
-	if err != nil {
-		log.Fatal().Err(err).Msg("Failed to initialize metrics")
-	}
-	defer func() {
-		if err := shutdownMetrics(ctx); err != nil {
-			log.Error().Err(err).Msg("Error shutting down metrics provider")
-		}
-	}()
-
-	if len(os.Args) != 2 {
-		log.Fatal().Msg("Usage: petefs MOUNTPOINT")
-	}
-	mountpoint := os.Args[1]
-
-	fsLogger.Info().
-		Str("mountpoint", mountpoint).
-		Msg("Starting PeteFS")
-	fmt.Printf("Mounting on: %s\n", mountpoint)
-
+// mountAndServeFS mounts the FUSE filesystem at mountpoint, sets up signal
+// handling for graceful shutdown, and blocks until the server exits.
+func mountAndServeFS(ctx context.Context, mountpoint string) error {
 	// Ensure the mountpoint is unmounted before trying to mount
 	fuse.Unmount(mountpoint)
 
-	c, err := fuse.Mount(
-		mountpoint,
-		fuse.FSName("petefs"),
-	)
+	c, err := fuse.Mount(mountpoint, fuse.FSName("petefs"))
 	if err != nil {
-		log.Fatal().Err(err).Msg("Failed to mount filesystem")
+		return fmt.Errorf("mount failed: %w", err)
 	}
 
 	// Set up signal handling for graceful shutdown
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM, syscall.SIGINT)
 
-	// Cleanup function
 	cleanup := func() {
 		fsLogger.Info().Msg("Cleaning up and unmounting")
-		// First unmount, then close the connection
 		if err := fuse.Unmount(mountpoint); err != nil {
 			fsLogger.Warn().Err(err).Msg("Warning during unmount (often normal)")
 		}
@@ -172,26 +132,28 @@ func main() {
 		fsLogger.Info().Msg("Cleanup complete")
 	}
 
-	// Handle signals in a goroutine
 	go func() {
 		sig := <-sigChan
 		fsLogger.Info().Str("signal", sig.String()).Msg("Received signal")
 		cleanup()
 		os.Exit(0)
 	}()
-
-	// Also ensure cleanup on normal exit
 	defer cleanup()
 
-	myfs, err := NewFS()
+	myfs, err := NewFS(ctx)
 	if err != nil {
-		log.Fatal().Err(err).Msg("Failed to initialize filesystem")
+		return fmt.Errorf("filesystem init failed: %w", err)
 	}
-	fmt.Printf("Filesystem mounted at: %s\n", mountpoint)
+
+	fmt.Printf("PeteFS %s mounted at: %s\n", version, mountpoint)
 	fsLogger.Info().Msg("Press Ctrl+C to unmount and exit")
 
-	err = fs.Serve(c, myfs)
-	if err != nil {
-		log.Fatal().Err(err).Msg("Filesystem server error")
+	if err := fs.Serve(c, myfs); err != nil {
+		return fmt.Errorf("filesystem server error: %w", err)
 	}
+	return nil
+}
+
+func main() {
+	Execute()
 }
