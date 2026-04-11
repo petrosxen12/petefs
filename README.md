@@ -87,4 +87,22 @@ task observability:stop
 
 ## Configuration
 
-Runtime configuration is loaded with Viper from environment variables (for example `PETEFS_DATA_DIR`, `PETEFS_METADATA_BACKEND`, `PETEFS_PG_DSN`, and observability flags).
+Runtime configuration is loaded with Viper. Values can be set via environment variables or CLI flags (flags take precedence):
+
+```bash
+# Environment variables
+export PETEFS_LOG_LEVEL=debug
+export PETEFS_METADATA_BACKEND=postgres
+task run
+
+# CLI flags (override env vars)
+petefs --log-level=debug --metadata-backend=postgres /tmp/petefs_mount
+```
+
+Available flags: `--log-level`, `--data-dir`, `--metadata-backend`, `--pg-dsn`. Run `petefs --help` for details.
+
+Check the running version:
+
+```bash
+petefs --version
+```
