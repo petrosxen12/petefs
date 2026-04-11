@@ -312,7 +312,7 @@ func buildNodes(rows []inodeRow, f *FS) (map[int64]*Node, error) {
 			Children: nil,
 		}
 		if mode.IsDir() {
-			node.Children = make(map[string]*Node)
+			node.Children = make(map[string]*Node) // initialized empty; wireTree fills it
 			node.Content = nil
 		} else {
 			node.Content = []byte{}
