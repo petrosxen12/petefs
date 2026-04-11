@@ -5,6 +5,7 @@ PeteFS is a toy FUSE filesystem in Go with:
 - file/directory read/write support
 - automatic extension-based organization (for example `foo.txt` under `txt/`)
 - local disk persistence for file content (inode-keyed blobs)
+- metadata backend abstraction with `memory` and `postgres` modes
 - OpenTelemetry tracing + Prometheus metrics + Grafana dashboard
 
 ## Quick Start
@@ -54,9 +55,23 @@ PeteFS persists file content to disk through a `Storage` interface (`src/storage
 - Storage path: `PETEFS_DATA_DIR` (default `./.petefs-data`)
 - Writes are persisted via temp-file + rename (`.tmp` -> final) for safer updates
 
-Current limitation:
+## Metadata Layer
 
-- File content is persisted, but full filesystem metadata/tree restore on startup is not implemented yet.
+Metadata backend is selected with `PETEFS_METADATA_BACKEND`:
+
+- `memory` (default): in-memory metadata tree (dev mode)
+- `postgres`: metadata stored in PostgreSQL and restored on startup
+
+Postgres mode requires:
+
+- `PETEFS_PG_DSN` (connection string)
+
+In postgres mode, PeteFS bootstraps metadata schema/tables and root inode if needed.
+
+Current limitations:
+
+- Rename/delete/truncate metadata paths are not implemented yet.
+- Read path still serves from in-memory node content; content bytes are reloaded from disk during postgres startup restore.
 
 ## Development
 
@@ -69,3 +84,7 @@ task check
 task observability:start
 task observability:stop
 ```
+
+## Configuration
+
+Runtime configuration is loaded with Viper from environment variables (for example `PETEFS_DATA_DIR`, `PETEFS_METADATA_BACKEND`, `PETEFS_PG_DSN`, and observability flags).

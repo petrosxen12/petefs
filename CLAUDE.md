@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 PeteFS is a FUSE (Filesystem in Userspace) filesystem written in Go. It mounts as a regular directory and supports read/write operations with automatic extension-based file organization (e.g., `file.txt` is stored under `txt/file.txt`; files without extensions go to `other/`).
 
-File content is kept in memory for active access and is also persisted to a disk-backed storage layer (`Storage` interface + `DiskStorage` backend).
+File content is kept in memory for active access and is also persisted to a disk-backed storage layer (`Storage` interface + `DiskStorage` backend). Metadata backend is configurable (`memory` or `postgres`), with postgres mode restoring the filesystem tree from the metadata DB on startup.
 
 ## Build & Development Commands
 
@@ -44,6 +44,8 @@ Metrics endpoint: `http://localhost:2223/metrics`
 
 ### Environment Variables
 
+Runtime configuration is loaded via Viper (env-backed in current setup).
+
 | Variable | Default | Description |
 |---|---|---|
 | `PETEFS_LOG_LEVEL` | info | Logging level (debug, info, warn, error, silent) |
@@ -53,32 +55,36 @@ Metrics endpoint: `http://localhost:2223/metrics`
 | `PETEFS_METRICS` | true | Enable Prometheus metrics |
 | `PETEFS_METRICS_PORT` | 2223 | Prometheus metrics port |
 | `PETEFS_DATA_DIR` | `./.petefs-data` | Directory for disk-backed persisted file blobs |
+| `PETEFS_METADATA_BACKEND` | memory | Metadata backend (`memory` or `postgres`) |
+| `PETEFS_PG_DSN` | — | PostgreSQL DSN used when `PETEFS_METADATA_BACKEND=postgres` |
 
 ## Architecture
 
 All source is in `src/` under a single `main` package:
 
 - **main.go** — Entry point. Creates the filesystem, initializes logging/tracing/metrics, mounts via FUSE, handles graceful shutdown on signals.
-- **fs.go** — Core data structures: `Node` (unified inode for files and directories with `sync.RWMutex`), `FileHandle`, `FS` (root container). Atomic inode counter via `atomic.AddUint64`.
+- **fs.go** — Core data structures: `Node` (unified inode for files and directories with `sync.RWMutex`), `FileHandle`, `FS` (root container), and helper logic for metadata-mode behavior.
+- **metadata.go** — Metadata backend config + abstraction (`MetadataStore`) and memory backend implementation.
+- **metadata_postgres.go** — PostgreSQL metadata backend: schema bootstrap, version check, root bootstrap, inode allocation, and tree restore.
 - **storage.go** — Persistence abstraction (`Storage`) and disk-backed implementation (`DiskStorage`) storing one blob per inode on local disk.
 - **read.go** — FUSE read interfaces: `Attr`, `Open`, `Lookup`, `ReadDirAll`, `Read`. Each operation is wrapped in an OTEL span and records metrics.
-- **write.go** — FUSE write interfaces: `Create`, `Mkdir`, `Write`. File creation auto-organizes into extension subdirectories and persists file content through the storage interface.
+- **write.go** — FUSE write interfaces: `Create`, `Mkdir`, `Write`. In postgres metadata mode, these persist metadata changes via `MetadataStore`.
 - **logger.go** — Zerolog-based structured logging with component-scoped loggers (`fsLogger`, `readLogger`, `writeLogger`).
-- **otel.go** — OpenTelemetry tracing setup (Jaeger/stdout exporters) and Prometheus metrics for filesystem operations plus storage backend counters/errors/bytes and latency histogram.
+- **otel.go** — OpenTelemetry tracing setup (Jaeger/stdout exporters) and Prometheus metrics for filesystem, storage backend, and metadata backend.
 
 ### Key Patterns
 
 - **FUSE interfaces**: `Node` implements `fs.Node`, `fs.HandleReadDirAller`, `fs.NodeStringLookuper`, `fs.NodeCreater`, `fs.NodeMkdirer`, `fs.NodeOpener`, `fs.HandleReader`, `fs.HandleWriter` from `bazil.org/fuse/fs`.
 - **Thread safety**: `sync.RWMutex` on every node — `RLock` for reads, `Lock` for writes.
 - **Error handling**: FUSE errors via `fuse.Errno(syscall.ENOENT)` etc.
-- **Observability**: Filesystem operations create OTEL spans and Prometheus metrics; storage backend operations also emit Prometheus counters/errors/bytes and latency histogram labeled by backend/operation.
-- **Persistence behavior**: Reads currently serve from in-memory `Node.Content`; writes are mirrored to disk through `Storage`.
+- **Observability**: Filesystem operations create OTEL spans and Prometheus metrics; storage and metadata backends emit their own counters/errors/latency metrics.
+- **Persistence behavior**: Reads serve from in-memory `Node.Content`; writes persist blob bytes to `Storage`. In postgres mode, metadata is persisted in PostgreSQL and restored on startup.
 
 ### Monitoring
 
-`docker-compose.yml` runs Prometheus + Grafana. Pre-configured dashboard in `grafana/dashboards/` includes separate sections for filesystem/FUSE metrics and storage-layer metrics. See `MONITORING.md` for Prometheus query examples and troubleshooting.
+`docker-compose.yml` runs Prometheus + Grafana. Pre-configured dashboard in `grafana/dashboards/` includes separate sections for filesystem/FUSE metrics and storage-layer metrics; metadata metrics are available from the `/metrics` endpoint and can be added to Grafana as needed.
 
 ## Current Limitations
 
-- Disk persistence covers file content writes, but full filesystem metadata/tree restore on process startup is not implemented yet.
+- Full metadata semantics are not complete yet (rename/delete/truncate flows are pending).
 - Grafana `admin/admin` credentials in `docker-compose.yml` only apply on first startup; existing `grafana-data` volume may retain an older password.

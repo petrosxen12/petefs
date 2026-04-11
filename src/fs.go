@@ -1,13 +1,18 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
+	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
 )
 
@@ -58,9 +63,10 @@ type FileHandle struct {
 
 // FS is the filesystem implementation.
 type FS struct {
-	mu      sync.RWMutex
-	root    *Node
-	storage Storage
+	mu       sync.RWMutex
+	root     *Node
+	storage  Storage
+	metadata MetadataStore
 }
 
 // ============================================================================
@@ -100,4 +106,30 @@ func (f *FS) Root() (fs.Node, error) {
 
 	fsLogger.Debug().Msg("Returning root directory")
 	return f.root, nil
+}
+
+func (f *FS) usesPostgresMetadata() bool {
+	return f != nil && f.metadata != nil && f.metadata.Backend() == MetadataBackendPostgres
+}
+
+func (f *FS) allocateInodeID(ctx context.Context) (uint64, error) {
+	if f.usesPostgresMetadata() {
+		return f.metadata.AllocateInodeID(ctx)
+	}
+	return nextInode(), nil
+}
+
+func blobKeyForInode(id uint64) string {
+	return fmt.Sprintf("%d.bin", id)
+}
+
+func fuseErrFromMetadataErr(err error) error {
+	switch {
+	case errors.Is(err, ErrMetadataAlreadyExists):
+		return fuse.Errno(syscall.EEXIST)
+	case errors.Is(err, ErrMetadataNotFound):
+		return fuse.Errno(syscall.ENOENT)
+	default:
+		return fuse.Errno(syscall.EIO)
+	}
 }
