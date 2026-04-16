@@ -191,7 +191,7 @@ func TestWireTree_MissingChild(t *testing.T) {
 func TestWireTree_ParentNotDirectory(t *testing.T) {
 	nodes := map[int64]*Node{
 		1: {ID: 1, Mode: os.ModeDir | 0o755, Children: make(map[string]*Node)},
-		2: {ID: 2, Mode: 0o644, Content: []byte{}},  // file, not dir
+		2: {ID: 2, Mode: 0o644, Content: []byte{}}, // file, not dir
 		3: {ID: 3, Mode: 0o644, Content: []byte{}},
 	}
 	edges := []edgeRow{

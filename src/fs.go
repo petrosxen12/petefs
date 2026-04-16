@@ -14,6 +14,7 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
+	"src/src/internal/observability"
 )
 
 // Global counter for generating unique inode numbers
@@ -104,7 +105,7 @@ func (f *FS) Root() (fs.Node, error) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 
-	fsLogger.Debug().Msg("Returning root directory")
+	observability.FsLogger.Debug().Msg("Returning root directory")
 	return f.root, nil
 }
 

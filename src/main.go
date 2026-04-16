@@ -11,10 +11,11 @@ import (
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
 	"github.com/spf13/viper"
+	"src/src/internal/observability"
 )
 
 func NewFS(ctx context.Context) (*FS, error) {
-	fsLogger.Info().Msg("Creating new filesystem")
+	observability.FsLogger.Info().Msg("Creating new filesystem")
 
 	now := time.Now()
 	ensureConfig()
@@ -37,7 +38,7 @@ func NewFS(ctx context.Context) (*FS, error) {
 	if err := fs.metadata.Init(ctx); err != nil {
 		return nil, err
 	}
-	fsLogger.Info().
+	observability.FsLogger.Info().
 		Str("backend", string(fs.metadata.Backend())).
 		Msg("Metadata backend initialized")
 
@@ -47,7 +48,7 @@ func NewFS(ctx context.Context) (*FS, error) {
 			return nil, err
 		}
 		fs.root = root
-		fsLogger.Info().
+		observability.FsLogger.Info().
 			Str("storage_dir", storageDir).
 			Msg("Disk persistence enabled")
 		return fs, nil
@@ -95,7 +96,7 @@ func NewFS(ctx context.Context) (*FS, error) {
 	}
 	rootDir.Children["hello.txt"] = helloFile
 
-	fsLogger.Info().
+	observability.FsLogger.Info().
 		Int("children", len(rootDir.Children)).
 		Msg("Created root directory")
 
@@ -104,7 +105,7 @@ func NewFS(ctx context.Context) (*FS, error) {
 		return nil, err
 	}
 
-	fsLogger.Info().Str("storage_dir", storageDir).Msg("Disk persistence enabled")
+	observability.FsLogger.Info().Str("storage_dir", storageDir).Msg("Disk persistence enabled")
 	return fs, nil
 }
 
@@ -124,17 +125,17 @@ func mountAndServeFS(ctx context.Context, mountpoint string) error {
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM, syscall.SIGINT)
 
 	cleanup := func() {
-		fsLogger.Info().Msg("Cleaning up and unmounting")
+		observability.FsLogger.Info().Msg("Cleaning up and unmounting")
 		if err := fuse.Unmount(mountpoint); err != nil {
-			fsLogger.Warn().Err(err).Msg("Warning during unmount (often normal)")
+			observability.FsLogger.Warn().Err(err).Msg("Warning during unmount (often normal)")
 		}
 		c.Close()
-		fsLogger.Info().Msg("Cleanup complete")
+		observability.FsLogger.Info().Msg("Cleanup complete")
 	}
 
 	go func() {
 		sig := <-sigChan
-		fsLogger.Info().Str("signal", sig.String()).Msg("Received signal")
+		observability.FsLogger.Info().Str("signal", sig.String()).Msg("Received signal")
 		cleanup()
 		os.Exit(0)
 	}()
@@ -146,7 +147,7 @@ func mountAndServeFS(ctx context.Context, mountpoint string) error {
 	}
 
 	fmt.Printf("PeteFS %s mounted at: %s (metadata: %s)\n", version, mountpoint, myfs.metadata.Backend())
-	fsLogger.Info().Msg("Press Ctrl+C to unmount and exit")
+	observability.FsLogger.Info().Msg("Press Ctrl+C to unmount and exit")
 
 	if err := fs.Serve(c, myfs); err != nil {
 		return fmt.Errorf("filesystem server error: %w", err)

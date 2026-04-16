@@ -8,14 +8,15 @@ import (
 
 	"bazil.org/fuse"
 	"go.opentelemetry.io/otel/trace/noop"
+	"src/src/internal/observability"
 )
 
 func TestCreateAndWritePersistsToDisk(t *testing.T) {
 	// Use no-op tracers so handler methods can run without full OTel init.
 	noopTracer := noop.NewTracerProvider().Tracer("test")
-	fsTracer = noopTracer
-	readTracer = noopTracer
-	writeTracer = noopTracer
+	observability.FsTracer = noopTracer
+	observability.ReadTracer = noopTracer
+	observability.WriteTracer = noopTracer
 
 	storage, err := NewDiskStorage(t.TempDir())
 	if err != nil {
