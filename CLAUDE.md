@@ -44,7 +44,7 @@ Metrics endpoint: `http://localhost:2223/metrics`
 
 ### Environment Variables
 
-Runtime configuration is loaded via Viper (env-backed in current setup).
+Runtime configuration is loaded via Viper. CLI flags take precedence over environment variables.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -62,7 +62,10 @@ Runtime configuration is loaded via Viper (env-backed in current setup).
 
 All source is in `src/` under a single `main` package:
 
-- **main.go** — Entry point. Creates the filesystem, initializes logging/tracing/metrics, mounts via FUSE, handles graceful shutdown on signals.
+- **main.go** — Entry point; calls `Execute()` from `cmd.go`.
+- **cmd.go** — Cobra root command: parses CLI flags, initializes logging/tracing/metrics, and calls `mountAndServeFS()`. Handles graceful shutdown on signals via `mountAndServeFS`.
+- **config.go** — Viper configuration bootstrap (`ensureConfig`, `sync.Once`-guarded): binds env vars, sets defaults, and maps Cobra flags to Viper keys.
+- **version.go** — Build-time version string (`version`, `commit`, `buildDate`) injected via ldflags; exposed via `VersionString()`.
 - **fs.go** — Core data structures: `Node` (unified inode for files and directories with `sync.RWMutex`), `FileHandle`, `FS` (root container), and helper logic for metadata-mode behavior.
 - **metadata.go** — Metadata backend config + abstraction (`MetadataStore`) and memory backend implementation.
 - **metadata_postgres.go** — PostgreSQL metadata backend: schema bootstrap, version check, root bootstrap, inode allocation, and tree restore.
