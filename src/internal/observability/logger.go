@@ -17,6 +17,7 @@ var (
 
 func InitLogger() {
 	viper.AutomaticEnv()
+	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	viper.SetDefault("PETEFS_LOG_LEVEL", "info")
 
 	output := zerolog.ConsoleWriter{
