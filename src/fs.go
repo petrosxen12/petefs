@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
 	"src/src/internal/observability"
+	"src/src/internal/storage"
 )
 
 // Global counter for generating unique inode numbers
@@ -66,7 +66,7 @@ type FileHandle struct {
 type FS struct {
 	mu       sync.RWMutex
 	root     *Node
-	storage  Storage
+	storage  storage.Storage
 	metadata MetadataStore
 }
 
@@ -118,10 +118,6 @@ func (f *FS) allocateInodeID(ctx context.Context) (uint64, error) {
 		return f.metadata.AllocateInodeID(ctx)
 	}
 	return nextInode(), nil
-}
-
-func blobKeyForInode(id uint64) string {
-	return fmt.Sprintf("%d.bin", id)
 }
 
 func fuseErrFromMetadataErr(err error) error {

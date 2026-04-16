@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"src/src/internal/observability"
+	"src/src/internal/storage"
 )
 
 // ============================================================================
@@ -143,7 +144,7 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 		}
 	}
 	if n.fs.usesPostgresMetadata() {
-		if err := n.fs.metadata.CreateFile(ctx, extDir.ID, req.Name, req.Mode, file.ID, now, storageBackendDisk, blobKeyForInode(file.ID)); err != nil {
+		if err := n.fs.metadata.CreateFile(ctx, extDir.ID, req.Name, req.Mode, file.ID, now, storage.BackendDisk, storage.BlobKeyForInode(file.ID)); err != nil {
 			if n.fs.storage != nil {
 				_ = n.fs.storage.Delete(file.ID)
 			}

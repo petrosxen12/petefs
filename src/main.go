@@ -12,6 +12,7 @@ import (
 	"bazil.org/fuse/fs"
 	"github.com/spf13/viper"
 	"src/src/internal/observability"
+	"src/src/internal/storage"
 )
 
 func NewFS(ctx context.Context) (*FS, error) {
@@ -24,7 +25,7 @@ func NewFS(ctx context.Context) (*FS, error) {
 		return nil, err
 	}
 	storageDir := viper.GetString("PETEFS_DATA_DIR")
-	storage, err := NewDiskStorage(storageDir)
+	st, err := storage.NewDiskStorage(storageDir)
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +35,7 @@ func NewFS(ctx context.Context) (*FS, error) {
 		return nil, err
 	}
 
-	fs := &FS{storage: storage, metadata: metadataStore}
+	fs := &FS{storage: st, metadata: metadataStore}
 	if err := fs.metadata.Init(ctx); err != nil {
 		return nil, err
 	}
