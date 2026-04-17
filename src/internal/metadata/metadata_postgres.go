@@ -216,11 +216,17 @@ type edgeRow struct {
 
 func (p *PostgresMetadataStore) fetchTreeData(ctx context.Context) (rootID int64, inodeRows []inodeRow, edgeRows []edgeRow, err error) {
 	err = p.withMetrics(ctx, "load_tree", func(ctx context.Context) error {
-		if err := p.db.QueryRowContext(ctx, `select root_inode_id from fs_meta where id = 1`).Scan(&rootID); err != nil {
+		tx, err := p.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		if err != nil {
+			return fmt.Errorf("begin load_tree tx: %w", err)
+		}
+		defer tx.Rollback()
+
+		if err := tx.QueryRowContext(ctx, `select root_inode_id from fs_meta where id = 1`).Scan(&rootID); err != nil {
 			return classifyMetadataErr(err)
 		}
 
-		rows, err := p.db.QueryContext(ctx, `select id, kind, mode, size, mtime, content_backend, content_key from inodes`)
+		rows, err := tx.QueryContext(ctx, `select id, kind, mode, size, mtime, content_backend, content_key from inodes`)
 		if err != nil {
 			return classifyMetadataErr(err)
 		}
@@ -236,7 +242,7 @@ func (p *PostgresMetadataStore) fetchTreeData(ctx context.Context) (rootID int64
 			return err
 		}
 
-		edgeRowsDB, err := p.db.QueryContext(ctx, `select parent_inode_id, name, child_inode_id from dir_entries`)
+		edgeRowsDB, err := tx.QueryContext(ctx, `select parent_inode_id, name, child_inode_id from dir_entries`)
 		if err != nil {
 			return classifyMetadataErr(err)
 		}
@@ -248,7 +254,11 @@ func (p *PostgresMetadataStore) fetchTreeData(ctx context.Context) (rootID int64
 			}
 			edgeRows = append(edgeRows, e)
 		}
-		return edgeRowsDB.Err()
+		if err := edgeRowsDB.Err(); err != nil {
+			return err
+		}
+
+		return tx.Commit()
 	})
 	return rootID, inodeRows, edgeRows, err
 }
@@ -274,6 +284,11 @@ func buildRawNodes(rootID int64, inodes []inodeRow, edges []edgeRow) []RawNode {
 		if r.ID == rootID {
 			name = "/"
 			parentID = 0
+		} else if info.name == "" && info.parentID == 0 {
+			observability.FsLogger.Warn().
+				Int64("inode_id", r.ID).
+				Msg("orphaned inode has no dir_entries edge; skipping")
+			continue
 		}
 		result = append(result, RawNode{
 			InodeID:        uint64(r.ID),
@@ -337,6 +352,8 @@ func metadataErrorClass(err error) string {
 		return "not_found"
 	case errors.Is(err, ErrMetadataFormatUnsupported):
 		return "format"
+	case errors.Is(err, ErrMetadataUnimplemented):
+		return "unimplemented"
 	default:
 		return "db"
 	}
