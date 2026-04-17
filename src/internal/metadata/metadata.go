@@ -30,7 +30,7 @@ var (
 // The main package uses this to reconstruct the in-memory Node tree on startup.
 type RawNode struct {
 	InodeID        uint64
-	ParentID       uint64      // 0 for the root node
+	ParentID       uint64 // 0 for the root node
 	Name           string
 	IsDir          bool
 	Mode           os.FileMode
