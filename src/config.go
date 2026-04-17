@@ -21,7 +21,7 @@ func ensureConfig() {
 		viper.SetDefault("PETEFS_METRICS", true)
 		viper.SetDefault("PETEFS_METRICS_PORT", "2223")
 		viper.SetDefault("PETEFS_DATA_DIR", "./.petefs-data")
-		viper.SetDefault("PETEFS_METADATA_BACKEND", string(MetadataBackendMemory))
+		viper.SetDefault("PETEFS_METADATA_BACKEND", "memory")
 		viper.SetDefault("PETEFS_PG_DSN", "")
 	})
 }

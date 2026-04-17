@@ -13,6 +13,7 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
+	"src/src/internal/metadata"
 	"src/src/internal/observability"
 	"src/src/internal/storage"
 )
@@ -67,7 +68,7 @@ type FS struct {
 	mu       sync.RWMutex
 	root     *Node
 	storage  storage.Storage
-	metadata MetadataStore
+	metadata metadata.MetadataStore
 }
 
 // ============================================================================
@@ -110,7 +111,7 @@ func (f *FS) Root() (fs.Node, error) {
 }
 
 func (f *FS) usesPostgresMetadata() bool {
-	return f != nil && f.metadata != nil && f.metadata.Backend() == MetadataBackendPostgres
+	return f != nil && f.metadata != nil && f.metadata.Backend() == metadata.MetadataBackendPostgres
 }
 
 func (f *FS) allocateInodeID(ctx context.Context) (uint64, error) {
@@ -122,9 +123,9 @@ func (f *FS) allocateInodeID(ctx context.Context) (uint64, error) {
 
 func fuseErrFromMetadataErr(err error) error {
 	switch {
-	case errors.Is(err, ErrMetadataAlreadyExists):
+	case errors.Is(err, metadata.ErrMetadataAlreadyExists):
 		return fuse.Errno(syscall.EEXIST)
-	case errors.Is(err, ErrMetadataNotFound):
+	case errors.Is(err, metadata.ErrMetadataNotFound):
 		return fuse.Errno(syscall.ENOENT)
 	default:
 		return fuse.Errno(syscall.EIO)

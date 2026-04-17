@@ -11,6 +11,7 @@ import (
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
 	"github.com/spf13/viper"
+	"src/src/internal/metadata"
 	"src/src/internal/observability"
 	"src/src/internal/storage"
 )
@@ -20,7 +21,7 @@ func NewFS(ctx context.Context) (*FS, error) {
 
 	now := time.Now()
 	ensureConfig()
-	metadataCfg, err := LoadMetadataConfigFromEnv()
+	metadataCfg, err := metadata.LoadMetadataConfigFromEnv()
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +31,7 @@ func NewFS(ctx context.Context) (*FS, error) {
 		return nil, err
 	}
 
-	metadataStore, err := NewMetadataStore(metadataCfg)
+	metadataStore, err := metadata.NewMetadataStore(metadataCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +45,11 @@ func NewFS(ctx context.Context) (*FS, error) {
 		Msg("Metadata backend initialized")
 
 	if fs.usesPostgresMetadata() {
-		root, err := fs.metadata.LoadTree(ctx, fs)
+		rootID, raws, err := fs.metadata.LoadTree(ctx)
+		if err != nil {
+			return nil, err
+		}
+		root, err := buildNodeTree(raws, rootID, fs)
 		if err != nil {
 			return nil, err
 		}
