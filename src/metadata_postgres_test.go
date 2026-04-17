@@ -215,13 +215,13 @@ func TestWireTree_MissingRoot(t *testing.T) {
 // syncInodeCounter
 // ---------------------------------------------------------------------------
 
-func TestSyncInodeCounter_AdvancesPastMaxID(t *testing.T) {
+func TestSyncInodeCounterFromInt64Map_AdvancesPastMaxID(t *testing.T) {
 	atomic.StoreUint64(&inodeCounter, 5)
 	nodes := map[int64]*Node{
 		100: {ID: 100},
 		200: {ID: 200},
 	}
-	syncInodeCounter(nodes, 1)
+	syncInodeCounterFromInt64Map(nodes, 1)
 
 	got := atomic.LoadUint64(&inodeCounter)
 	if got < 200 {
@@ -229,12 +229,12 @@ func TestSyncInodeCounter_AdvancesPastMaxID(t *testing.T) {
 	}
 }
 
-func TestSyncInodeCounter_DoesNotRegress(t *testing.T) {
+func TestSyncInodeCounterFromInt64Map_DoesNotRegress(t *testing.T) {
 	atomic.StoreUint64(&inodeCounter, 9999)
 	nodes := map[int64]*Node{
 		10: {ID: 10},
 	}
-	syncInodeCounter(nodes, 1)
+	syncInodeCounterFromInt64Map(nodes, 1)
 
 	got := atomic.LoadUint64(&inodeCounter)
 	if got < 9999 {

@@ -235,7 +235,7 @@ func (p *PostgresMetadataStore) LoadTree(ctx context.Context, f *FS) (*Node, err
 		return nil, err
 	}
 
-	syncInodeCounter(nodes, rootID)
+	syncInodeCounterFromInt64Map(nodes, rootID)
 	return root, nil
 }
 
@@ -357,9 +357,10 @@ func wireTree(nodes map[int64]*Node, edges []edgeRow, rootID int64) (*Node, erro
 	return root, nil
 }
 
-// syncInodeCounter advances the global atomic inode counter past the highest
+// syncInodeCounterFromInt64Map advances the global atomic inode counter past the highest
 // restored ID so that memory-mode paths calling nextInode() don't collide.
-func syncInodeCounter(nodes map[int64]*Node, rootID int64) {
+// This variant is used by the postgres LoadTree path which works with int64 keys.
+func syncInodeCounterFromInt64Map(nodes map[int64]*Node, rootID int64) {
 	var maxID uint64 = uint64(rootID)
 	for id := range nodes {
 		if uint64(id) > maxID {
