@@ -36,6 +36,9 @@ func TestClassifyMetadataErr_UniqueViolation(t *testing.T) {
 	if !errors.Is(got, ErrMetadataAlreadyExists) {
 		t.Fatalf("expected ErrMetadataAlreadyExists, got %v", got)
 	}
+	if !errors.As(got, &pgErr) {
+		t.Fatal("original *pgconn.PgError should be preserved in chain")
+	}
 }
 
 func TestClassifyMetadataErr_OtherPgError(t *testing.T) {
