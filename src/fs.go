@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +13,9 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
+	"src/src/internal/metadata"
+	"src/src/internal/observability"
+	"src/src/internal/storage"
 )
 
 // Global counter for generating unique inode numbers
@@ -65,8 +67,8 @@ type FileHandle struct {
 type FS struct {
 	mu       sync.RWMutex
 	root     *Node
-	storage  Storage
-	metadata MetadataStore
+	storage  storage.Storage
+	metadata metadata.MetadataStore
 }
 
 // ============================================================================
@@ -104,12 +106,12 @@ func (f *FS) Root() (fs.Node, error) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 
-	fsLogger.Debug().Msg("Returning root directory")
+	observability.FsLogger.Debug().Msg("Returning root directory")
 	return f.root, nil
 }
 
 func (f *FS) usesPostgresMetadata() bool {
-	return f != nil && f.metadata != nil && f.metadata.Backend() == MetadataBackendPostgres
+	return f != nil && f.metadata != nil && f.metadata.Backend() == metadata.MetadataBackendPostgres
 }
 
 func (f *FS) allocateInodeID(ctx context.Context) (uint64, error) {
@@ -119,15 +121,11 @@ func (f *FS) allocateInodeID(ctx context.Context) (uint64, error) {
 	return nextInode(), nil
 }
 
-func blobKeyForInode(id uint64) string {
-	return fmt.Sprintf("%d.bin", id)
-}
-
 func fuseErrFromMetadataErr(err error) error {
 	switch {
-	case errors.Is(err, ErrMetadataAlreadyExists):
+	case errors.Is(err, metadata.ErrMetadataAlreadyExists):
 		return fuse.Errno(syscall.EEXIST)
-	case errors.Is(err, ErrMetadataNotFound):
+	case errors.Is(err, metadata.ErrMetadataNotFound):
 		return fuse.Errno(syscall.ENOENT)
 	default:
 		return fuse.Errno(syscall.EIO)

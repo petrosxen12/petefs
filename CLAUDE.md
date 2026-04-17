@@ -60,20 +60,24 @@ Runtime configuration is loaded via Viper. CLI flags take precedence over enviro
 
 ## Architecture
 
-All source is in `src/` under a single `main` package:
+Source lives in `src/`. The FUSE core and CLI stay flat in `src/` as `package main`; infrastructure concerns are extracted into `src/internal/` packages.
 
-- **main.go** — Entry point; calls `Execute()` from `cmd.go`.
-- **cmd.go** — Cobra root command: parses CLI flags, initializes logging/tracing/metrics, and calls `mountAndServeFS()`. Handles graceful shutdown on signals via `mountAndServeFS`.
+### `src/` — FUSE core and CLI
+
+- **main.go** — Entry point; calls `Execute()` from `cmd.go`. Builds the in-memory node tree via `buildNodeTree` on postgres startup.
+- **cmd.go** — Cobra root command: parses CLI flags, initializes logging/tracing/metrics via `observability.Init*()`, and calls `mountAndServeFS()`.
 - **config.go** — Viper configuration bootstrap (`ensureConfig`, `sync.Once`-guarded): binds env vars, sets defaults, and maps Cobra flags to Viper keys.
 - **version.go** — Build-time version string (`version`, `commit`, `buildDate`) injected via ldflags; exposed via `VersionString()`.
 - **fs.go** — Core data structures: `Node` (unified inode for files and directories with `sync.RWMutex`), `FileHandle`, `FS` (root container), and helper logic for metadata-mode behavior.
-- **metadata.go** — Metadata backend config + abstraction (`MetadataStore`) and memory backend implementation.
-- **metadata_postgres.go** — PostgreSQL metadata backend: schema bootstrap, version check, root bootstrap, inode allocation, and tree restore.
-- **storage.go** — Persistence abstraction (`Storage`) and disk-backed implementation (`DiskStorage`) storing one blob per inode on local disk.
+- **tree.go** — Tree assembly from persisted state: `buildNodeTree`, `wireNodeTree`, `syncInodeCounter`. Called at startup in postgres mode to reconstruct the in-memory node tree from `[]metadata.RawNode`.
 - **read.go** — FUSE read interfaces: `Attr`, `Open`, `Lookup`, `ReadDirAll`, `Read`. Each operation is wrapped in an OTEL span and records metrics.
 - **write.go** — FUSE write interfaces: `Create`, `Mkdir`, `Write`. In postgres metadata mode, these persist metadata changes via `MetadataStore`.
-- **logger.go** — Zerolog-based structured logging with component-scoped loggers (`fsLogger`, `readLogger`, `writeLogger`).
-- **otel.go** — OpenTelemetry tracing setup (Jaeger/stdout exporters) and Prometheus metrics for filesystem, storage backend, and metadata backend.
+
+### `src/internal/` — infrastructure packages
+
+- **observability/** — Exported loggers (`FsLogger`, `ReadLogger`, `WriteLogger`), tracers, and metric vars. `InitLogger()`, `InitTracing()`, `InitMetrics()` are called from `cmd.go` at startup.
+- **storage/** — `Storage` interface and `DiskStorage` backend: stores one content blob per inode on local disk. Exports `BlobKeyForInode`, `BackendDisk`.
+- **metadata/** — `MetadataStore` interface, `RawNode` persistence struct (no FUSE types), `MemoryMetadataStore` stub, `PostgresMetadataStore`: schema bootstrap, inode allocation, tree load. `LoadTree` returns `(rootID, []RawNode, error)`; tree assembly is the caller's responsibility.
 
 ### Key Patterns
 

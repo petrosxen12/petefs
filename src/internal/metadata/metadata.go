@@ -1,4 +1,4 @@
-package main
+package metadata
 
 import (
 	"context"
@@ -16,8 +16,6 @@ type MetadataBackend string
 const (
 	MetadataBackendMemory   MetadataBackend = "memory"
 	MetadataBackendPostgres MetadataBackend = "postgres"
-
-	metadataFormatVersion = 1
 )
 
 var (
@@ -28,15 +26,32 @@ var (
 	ErrMetadataFormatUnsupported  = errors.New("unsupported metadata format version")
 )
 
+// RawNode is the persistence representation of a single inode — no FUSE types.
+// The main package uses this to reconstruct the in-memory Node tree on startup.
+type RawNode struct {
+	InodeID        uint64
+	ParentID       uint64 // 0 for the root node
+	Name           string
+	IsDir          bool
+	Mode           os.FileMode
+	Size           uint64
+	StorageBackend string
+	StorageKey     string
+	ModifiedAt     time.Time
+}
+
 type MetadataConfig struct {
 	Backend     MetadataBackend
 	PostgresDSN string
 }
 
+// MetadataStore is the interface for metadata persistence backends.
+// LoadTree returns the root inode ID and a flat list of all nodes; the caller
+// is responsible for assembling the in-memory tree from these records.
 type MetadataStore interface {
 	Init(ctx context.Context) error
 	Backend() MetadataBackend
-	LoadTree(ctx context.Context, f *FS) (*Node, error)
+	LoadTree(ctx context.Context) (rootID uint64, nodes []RawNode, err error)
 	AllocateInodeID(ctx context.Context) (uint64, error)
 	CreateDir(ctx context.Context, parentID uint64, name string, mode os.FileMode, inodeID uint64, now time.Time) error
 	CreateFile(ctx context.Context, parentID uint64, name string, mode os.FileMode, inodeID uint64, now time.Time, backend, key string) error
@@ -47,8 +62,8 @@ type MemoryMetadataStore struct{}
 
 func (m *MemoryMetadataStore) Init(ctx context.Context) error { return nil }
 func (m *MemoryMetadataStore) Backend() MetadataBackend       { return MetadataBackendMemory }
-func (m *MemoryMetadataStore) LoadTree(ctx context.Context, f *FS) (*Node, error) {
-	return nil, ErrMetadataUnimplemented
+func (m *MemoryMetadataStore) LoadTree(ctx context.Context) (uint64, []RawNode, error) {
+	return 0, nil, ErrMetadataUnimplemented
 }
 func (m *MemoryMetadataStore) AllocateInodeID(ctx context.Context) (uint64, error) {
 	return 0, ErrMetadataUnimplemented
@@ -64,7 +79,9 @@ func (m *MemoryMetadataStore) UpdateFileAfterWrite(ctx context.Context, inodeID 
 }
 
 func LoadMetadataConfigFromEnv() (MetadataConfig, error) {
-	ensureConfig()
+	viper.AutomaticEnv()
+	viper.SetDefault("PETEFS_METADATA_BACKEND", string(MetadataBackendMemory))
+	viper.SetDefault("PETEFS_PG_DSN", "")
 
 	raw := strings.TrimSpace(strings.ToLower(viper.GetString("PETEFS_METADATA_BACKEND")))
 	if raw == "" {

@@ -8,22 +8,24 @@ import (
 
 	"bazil.org/fuse"
 	"go.opentelemetry.io/otel/trace/noop"
+	"src/src/internal/observability"
+	"src/src/internal/storage"
 )
 
 func TestCreateAndWritePersistsToDisk(t *testing.T) {
 	// Use no-op tracers so handler methods can run without full OTel init.
 	noopTracer := noop.NewTracerProvider().Tracer("test")
-	fsTracer = noopTracer
-	readTracer = noopTracer
-	writeTracer = noopTracer
+	observability.FsTracer = noopTracer
+	observability.ReadTracer = noopTracer
+	observability.WriteTracer = noopTracer
 
-	storage, err := NewDiskStorage(t.TempDir())
+	st, err := storage.NewDiskStorage(t.TempDir())
 	if err != nil {
 		t.Fatalf("NewDiskStorage() error = %v", err)
 	}
 
 	now := time.Now()
-	myFS := &FS{storage: storage}
+	myFS := &FS{storage: st}
 	root := &Node{
 		ID:       1,
 		fs:       myFS,
@@ -55,7 +57,7 @@ func TestCreateAndWritePersistsToDisk(t *testing.T) {
 	}
 
 	// Create should initialize an empty persisted file.
-	persistedPath := storage.pathFor(fileNode.ID)
+	persistedPath := st.PathFor(fileNode.ID)
 	data, err := os.ReadFile(persistedPath)
 	if err != nil {
 		t.Fatalf("reading persisted file after Create() failed: %v", err)
