@@ -35,10 +35,6 @@ var (
 	writeBytesCounter     metric.Int64Counter
 	createCounter         metric.Int64Counter
 	mkdirCounter          metric.Int64Counter
-	storageOpsCounter     metric.Int64Counter
-	storageBytesCounter   metric.Int64Counter
-	storageErrorsCounter  metric.Int64Counter
-	storageLatencyHist    metric.Float64Histogram
 	metadataOpsCounter    metric.Int64Counter
 	metadataErrorsCounter metric.Int64Counter
 	metadataLatencyHist   metric.Float64Histogram
@@ -243,42 +239,6 @@ func initMetrics(ctx context.Context) (func(context.Context) error, error) {
 		"petefs.mkdir.total",
 		metric.WithDescription("Total number of directories created"),
 		metric.WithUnit("{directory}"),
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	storageOpsCounter, err = meter.Int64Counter(
-		"petefs.storage.operations",
-		metric.WithDescription("Total storage backend operations"),
-		metric.WithUnit("{operation}"),
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	storageBytesCounter, err = meter.Int64Counter(
-		"petefs.storage.bytes",
-		metric.WithDescription("Total bytes read/written by storage backend"),
-		metric.WithUnit("By"),
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	storageErrorsCounter, err = meter.Int64Counter(
-		"petefs.storage.errors",
-		metric.WithDescription("Total storage backend errors"),
-		metric.WithUnit("{error}"),
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	storageLatencyHist, err = meter.Float64Histogram(
-		"petefs.storage.latency",
-		metric.WithDescription("Storage backend operation latency"),
-		metric.WithUnit("s"),
 	)
 	if err != nil {
 		return nil, err
