@@ -1,0 +1,165 @@
+<section class="module" id="module-2" style="background: var(--color-bg-warm);">
+  <div class="module-content">
+    <header class="module-header">
+      <span class="module-number">02</span>
+      <h1 class="module-title">The Node</h1>
+      <p class="module-subtitle">One struct to rule them all: the unified inode pattern</p>
+    </header>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Files and Directories: More Alike Than Different</h2>
+      <p>In Unix, everything is a file — but some files are directories. PeteFS follows Linux's approach: use a single <span class="term" data-definition="Index node - the kernel's internal representation of a file or directory, containing metadata and pointers to data">inode</span> structure for both.</p>
+
+      <div class="translation-block">
+        <div class="translation-code">
+          <span class="translation-label">GO STRUCT</span>
+          <div class="code-line"><span class="code-keyword">type</span> Node <span class="code-keyword">struct</span> {</div>
+          <div class="code-line">  mu sync.RWMutex</div>
+          <div class="code-line">  </div>
+          <div class="code-line">  <span class="code-comment">// Metadata (both files & dirs)</span></div>
+          <div class="code-line">  ID      uint64</div>
+          <div class="code-line">  Name    string</div>
+          <div class="code-line">  Mode    os.FileMode</div>
+          <div class="code-line">  Size    uint64</div>
+          <div class="code-line">  ModTime time.Time</div>
+          <div class="code-line">  Parent  *Node</div>
+          <div class="code-line">  </div>
+          <div class="code-line">  <span class="code-comment">// Directory-specific</span></div>
+          <div class="code-line">  Children <span class="code-keyword">map</span>[string]*Node</div>
+          <div class="code-line">  </div>
+          <div class="code-line">  <span class="code-comment">// File-specific</span></div>
+          <div class="code-line">  Content []byte</div>
+          <div class="code-line">}</div>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">DESIGN RATIONALE</span>
+          <div class="translation-lines">
+            <div class="tl">Every file and directory is a Node. The RWMutex protects concurrent access.</div>
+            <div class="tl">Every Node has an inode number (unique ID), a name, permissions (Mode), size, and modification timestamp.</div>
+            <div class="tl">Directories have a Children map (name → child Node). For files, this is nil.</div>
+            <div class="tl">Files have Content (the actual bytes). For directories, this is nil.</div>
+            <div class="tl">The Mode field's type bits tell you what this Node actually is — Mode.IsDir() returns true for directories, Mode.IsRegular() for files.</div>
+          </div>
+        </div>
+      </div>
+
+      <p>This design mirrors the Linux kernel's <code>struct inode</code>. It wastes a pointer per file (the unused Children map) and a slice header per directory (the unused Content), but you gain massive simplicity: one code path, one locking strategy, one cache eviction policy.</p>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">The Mode Field: Your Type System</h2>
+      <p>How does PeteFS know if a Node is a file or directory? The <code>Mode</code> field encodes both permissions AND type:</p>
+
+      <div class="pattern-cards">
+        <div class="pattern-card">
+          <div class="pattern-icon" style="background: var(--color-accent-light); color: var(--color-accent);">📁</div>
+          <div class="pattern-title">Directory</div>
+          <p class="pattern-desc"><code>os.ModeDir | 0755</code> — the ModeDir bit is set, permissions are rwxr-xr-x</p>
+        </div>
+        <div class="pattern-card">
+          <div class="pattern-icon" style="background: var(--color-info-light); color: var(--color-info);">📄</div>
+          <div class="pattern-title">Regular File</div>
+          <p class="pattern-desc"><code>0644</code> — no type bits, just rw-r--r-- permissions</p>
+        </div>
+        <div class="pattern-card">
+          <div class="pattern-icon" style="background: var(--color-error-light); color: var(--color-error);">🔗</div>
+          <div class="pattern-title">Symlink</div>
+          <p class="pattern-desc"><code>os.ModeSymlink | 0777</code> — ModeSymlink bit set (not implemented in PeteFS yet)</p>
+        </div>
+      </div>
+
+      <div class="callout callout-accent">
+        <span class="callout-icon">⚡</span>
+        <div class="callout-content">
+          <span class="callout-title">Why this matters for concurrency</span>
+          <p>Because the Mode field never changes after creation, you can check <code>n.IsDir()</code> without holding the lock. This read is safe even while other goroutines modify Children or Content.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Navigating the Tree</h2>
+      <p>Every Node (except root) has a Parent pointer. This enables path resolution and makes <code>..` lookups trivial:</p>
+
+      <div class="chat-window" id="chat-node-lookup">
+        <div class="chat-messages">
+          <div class="chat-message" data-sender="Shell" style="display: none;">
+            <div class="chat-avatar" style="background: #2A7B9B;">$</div>
+            <div class="chat-bubble">
+              <span class="chat-sender">Shell</span>
+              <p>Looking up <code>txt/hello.txt</code> starting from root...</p>
+            </div>
+          </div>
+          <div class="chat-message" data-sender="Root" style="display: none;">
+            <div class="chat-avatar" style="background: #D94F30;">R</div>
+            <div class="chat-bubble">
+              <span class="chat-sender">Root Node</span>
+              <p>You want "txt"? Let me check my Children map... found it! Passing control to txt/</p>
+            </div>
+          </div>
+          <div class="chat-message" data-sender="TxtDir" style="display: none;">
+            <div class="chat-avatar" style="background: #7B6DAA;">T</div>
+            <div class="chat-bubble">
+              <span class="chat-sender">txt/ Directory</span>
+              <p>Looking for "hello.txt"... checking my Children map... yes, I have it!</p>
+            </div>
+          </div>
+          <div class="chat-message" data-sender="TxtDir" style="display: none;">
+            <div class="chat-avatar" style="background: #7B6DAA;">T</div>
+            <div class="chat-bubble">
+              <span class="chat-sender">txt/ Directory</span>
+              <p>Returning the Node with inode #1042, 14 bytes, last modified 2 minutes ago.</p>
+            </div>
+          </div>
+        </div>
+        <div class="chat-typing" style="display: none;">
+          <div class="chat-avatar" id="chat-node-lookup-typing-avatar" style="background: #2A7B9B;">$</div>
+          <div class="chat-typing-dots">
+            <span class="typing-dot"></span>
+            <span class="typing-dot"></span>
+            <span class="typing-dot"></span>
+          </div>
+        </div>
+        <div class="chat-controls">
+          <button class="btn btn-primary chat-next-btn">Next Message</button>
+          <button class="btn chat-all-btn">Play All</button>
+          <button class="btn chat-reset-btn">Reset</button>
+          <span class="chat-progress">0 / 4 messages</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Quick Check</h2>
+
+      <div class="quiz-container" id="quiz-node-structure">
+        <div class="quiz-question-block" data-correct="a" data-explanation-right="Yes! Directories have Children maps, regular files set it to nil." data-explanation-wrong="Think about what data structure a directory needs to track its contents.">
+          <p class="quiz-question">How can you tell if a Node is a directory?</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>Check if Mode has the os.ModeDir bit set</span>
+            </button>
+            <button class="quiz-option" data-value="b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>Check if Content is nil</span>
+            </button>
+            <button class="quiz-option" data-value="c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>Check if Name ends with "/"</span>
+            </button>
+            <button class="quiz-option" data-value="d" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>Check if Size is zero</span>
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <button class="quiz-check-btn" onclick="checkQuiz('quiz-node-structure')">Check Answer</button>
+        <button class="quiz-reset-btn" onclick="resetQuiz('quiz-node-structure')">Reset</button>
+      </div>
+    </div>
+
+  </div>
+</section>

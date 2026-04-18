@@ -1,0 +1,297 @@
+<section class="module" id="module-5">
+  <div class="module-content">
+    <header class="module-header">
+      <span class="module-number">05</span>
+      <h1 class="module-title">Observability</h1>
+      <p class="module-subtitle">OpenTelemetry tracing and Prometheus metrics for production systems</p>
+    </header>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Why Observability Matters</h2>
+      <p>When PeteFS is slow, you need to know <em>which operation</em> is slow, <em>where</em> the time is spent (FUSE? Disk? Postgres?), and <em>how often</em> it happens. Logging tells you something went wrong. <span class="term" data-definition="Distributed tracing - tracks a request through multiple systems, showing time spent in each component">Tracing</span> and <span class="term" data-definition="Metrics - numerical measurements collected over time (counters, gauges, histograms) for monitoring system health">metrics</span> tell you why.</p>
+
+      <div class="pattern-cards">
+        <div class="pattern-card">
+          <div class="pattern-icon" style="background: var(--color-accent-light); color: var(--color-accent);">🔍</div>
+          <div class="pattern-title">Traces (OpenTelemetry)</div>
+          <p class="pattern-desc">Shows the timeline of a single request: time in each function, which operations happened, parent-child relationships.</p>
+        </div>
+        <div class="pattern-card">
+          <div class="pattern-icon" style="background: var(--color-info-light); color: var(--color-info);">📊</div>
+          <div class="pattern-title">Metrics (Prometheus)</div>
+          <p class="pattern-desc">Aggregate stats over time: total reads, error rate, p99 latency. Powers dashboards and alerts.</p>
+        </div>
+        <div class="pattern-card">
+          <div class="pattern-icon" style="background: var(--color-success-light); color: var(--color-success);">📝</div>
+          <div class="pattern-title">Logs (Zerolog)</div>
+          <p class="pattern-desc">Structured text events: what happened, when, with what context. Searchable in centralized log aggregators.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Tracing a FUSE Operation</h2>
+      <p>Every FUSE operation gets wrapped in an <span class="term" data-definition="Span - a named, timed operation in a distributed trace. Spans nest to show call hierarchies">OTEL span</span>. When you <code>cat</code> a file, PeteFS sends a trace to Jaeger showing the complete timeline:</p>
+
+      <div class="translation-block">
+        <div class="translation-code">
+          <span class="translation-label">INSTRUMENTED READ</span>
+          <div class="code-line"><span class="code-keyword">func</span> (fh *FileHandle) <span class="code-function">Read</span>(</div>
+          <div class="code-line">  ctx context.Context, ...</div>
+          <div class="code-line">) <span class="code-keyword">error</span> {</div>
+          <div class="code-line">  ctx, span := readTracer.<span class="code-function">Start</span>(</div>
+          <div class="code-line">    ctx, <span class="code-string">"Read"</span></div>
+          <div class="code-line">  )</div>
+          <div class="code-line">  <span class="code-keyword">defer</span> span.<span class="code-function">End</span>()</div>
+          <div class="code-line">  </div>
+          <div class="code-line">  span.<span class="code-function">SetAttributes</span>(</div>
+          <div class="code-line">    attribute.<span class="code-function">String</span>(<span class="code-string">"file"</span>, fh.node.Name),</div>
+          <div class="code-line">    attribute.<span class="code-function">Int64</span>(<span class="code-string">"offset"</span>, req.Offset),</div>
+          <div class="code-line">    attribute.<span class="code-function">Int</span>(<span class="code-string">"size"</span>, req.Size),</div>
+          <div class="code-line">  )</div>
+          <div class="code-line">  </div>
+          <div class="code-line">  <span class="code-comment">// Do the actual read...</span></div>
+          <div class="code-line">  resp.Data = fh.node.Content[...]</div>
+          <div class="code-line">  </div>
+          <div class="code-line">  span.<span class="code-function">SetStatus</span>(codes.Ok, <span class="code-string">"Read successful"</span>)</div>
+          <div class="code-line">  <span class="code-keyword">return</span> <span class="code-keyword">nil</span></div>
+          <div class="code-line">}</div>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">WHAT JAEGER SEES</span>
+          <div class="translation-lines">
+            <div class="tl">Create a new span named "Read" as a child of the current span in ctx.</div>
+            <div class="tl">Ensure the span ends when the function returns (records duration).</div>
+            <div class="tl">Attach metadata: which file, what offset, how many bytes requested.</div>
+            <div class="tl">Perform the read operation...</div>
+            <div class="tl">Mark the span as successful. If we returned an error, we'd call span.RecordError() instead.</div>
+            <div class="tl">Jaeger shows: "Read took 0.23ms, file=hello.txt, offset=0, size=14, status=ok"</div>
+          </div>
+        </div>
+      </div>
+
+      <p>Nested operations create parent-child spans. A <code>cat</code> command creates a trace tree:</p>
+
+      <div class="step-cards">
+        <div class="step-card">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <strong>Lookup("hello.txt")</strong>
+            <p>Parent span. 0.05ms in read.go:87</p>
+          </div>
+        </div>
+        <div class="step-card">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <strong>Open()</strong>
+            <p>Child of Lookup. 0.02ms in read.go:61</p>
+          </div>
+        </div>
+        <div class="step-card">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <strong>Read()</strong>
+            <p>Child of Open. 0.23ms in read.go:205</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Prometheus Metrics</h2>
+      <p>PeteFS exposes metrics on <code>:2223/metrics</code>. Prometheus scrapes this endpoint every 15 seconds:</p>
+
+      <div class="badge-list">
+        <div class="badge-item">
+          <span class="badge-code">petefs_read_total</span>
+          <span class="badge-desc">Counter: total file read operations (labels: none)</span>
+        </div>
+        <div class="badge-item">
+          <span class="badge-code">petefs_read_bytes</span>
+          <span class="badge-desc">Counter: total bytes read (labels: none)</span>
+        </div>
+        <div class="badge-item">
+          <span class="badge-code">petefs_storage_operations</span>
+          <span class="badge-desc">Counter: storage backend ops (labels: backend=disk, operation=read/write/delete)</span>
+        </div>
+        <div class="badge-item">
+          <span class="badge-code">petefs_storage_latency</span>
+          <span class="badge-desc">Histogram: operation duration in seconds (labels: backend, operation)</span>
+        </div>
+        <div class="badge-item">
+          <span class="badge-code">petefs_metadata_operations</span>
+          <span class="badge-desc">Counter: metadata ops (labels: backend=postgres, operation=init/create_dir/create_file/write)</span>
+        </div>
+      </div>
+
+      <p>The histogram is key: it tracks latency distribution, letting Grafana compute p50, p99, p99.9 percentiles.</p>
+
+      <div class="callout callout-accent">
+        <span class="callout-icon">⚡</span>
+        <div class="callout-content">
+          <span class="callout-title">Cardinality matters</span>
+          <p>Metrics have labels (backend=disk, operation=read). Every unique label combination creates a new time series. PeteFS avoids high-cardinality labels like file paths — that would create millions of series and exhaust Prometheus memory.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">The Observability Stack</h2>
+
+      <div class="flow-animation" id="flow-observability" data-steps='[
+        {"highlight": "petefs", "label": "PeteFS handles a file read operation"},
+        {"highlight": "petefs", "label": "Creates OTEL span + increments Prometheus counters"},
+        {"packet": true, "from": "petefs", "to": "jaeger", "highlight": "jaeger", "label": "Span exported to Jaeger via OTLP (port 4318)"},
+        {"packet": true, "from": "petefs", "to": "prometheus", "highlight": "prometheus", "label": "Prometheus scrapes /metrics endpoint every 15s"},
+        {"highlight": "grafana", "label": "Grafana queries Prometheus for dashboard data"},
+        {"highlight": "grafana", "label": "Engineer opens Grafana, sees p99 latency spike"}
+      ]'>
+        <div class="flow-step-label">Click "Next Step" to begin</div>
+
+        <div class="flow-actors">
+          <div class="flow-actor" id="flow-petefs">
+            <div class="flow-actor-icon" style="border-color: #2A7B9B; background: #E4F2F7;">🗄️</div>
+            <span>PeteFS</span>
+          </div>
+          <div class="flow-actor" id="flow-jaeger">
+            <div class="flow-actor-icon" style="border-color: #7B6DAA;">🔍</div>
+            <span>Jaeger</span>
+          </div>
+          <div class="flow-actor" id="flow-prometheus">
+            <div class="flow-actor-icon" style="border-color: #D94F30;">📊</div>
+            <span>Prometheus</span>
+          </div>
+          <div class="flow-actor" id="flow-grafana">
+            <div class="flow-actor-icon" style="border-color: #D4A843;">📈</div>
+            <span>Grafana</span>
+          </div>
+        </div>
+
+        <div class="flow-packet"></div>
+
+        <div class="flow-controls">
+          <button class="btn btn-primary flow-next-btn">Next Step</button>
+          <button class="btn flow-reset-btn">Reset</button>
+          <span class="flow-progress">Step 0 / 6</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">What to Measure</h2>
+      <p>Not every line of code needs instrumentation. PeteFS follows these guidelines:</p>
+
+      <div class="icon-rows">
+        <div class="icon-row">
+          <div class="icon-circle" style="background: var(--color-success-light); color: var(--color-success);">✓</div>
+          <div>
+            <strong>Trace: External boundaries</strong>
+            <p>Every FUSE callback (Read, Write, Create, Lookup). Every storage/metadata backend call.</p>
+          </div>
+        </div>
+        <div class="icon-row">
+          <div class="icon-circle" style="background: var(--color-success-light); color: var(--color-success);">✓</div>
+          <div>
+            <strong>Metrics: Business operations</strong>
+            <p>Counters for ops/sec (reads, writes, creates). Histograms for latency at system boundaries.</p>
+          </div>
+        </div>
+        <div class="icon-row">
+          <div class="icon-circle" style="background: var(--color-error-light); color: var(--color-error);">✗</div>
+          <div>
+            <strong>Don't trace: Hot inner loops</strong>
+            <p>Creating a span for every map lookup would generate gigabytes of trace data per second.</p>
+          </div>
+        </div>
+        <div class="icon-row">
+          <div class="icon-circle" style="background: var(--color-error-light); color: var(--color-error);">✗</div>
+          <div>
+            <strong>Don't metric: High-cardinality data</strong>
+            <p>No per-file metrics (would create unbounded time series). Use aggregated counters instead.</p>
+          </div>
+        </div>
+      </div>
+
+      <p>★ <strong>Insight:</strong> Observability is about *selective* instrumentation. Trace the boundaries between components (FUSE→PeteFS, PeteFS→Disk, PeteFS→Postgres). Measure the operations users care about (reads/sec, write latency). Skip the internal details — they're noise.</p>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Final Check</h2>
+
+      <div class="quiz-container" id="quiz-observability">
+        <div class="quiz-question-block" data-correct="c" data-explanation-right="Exactly! Tracing shows the timeline of individual requests; metrics aggregate across all requests." data-explanation-wrong="Think about the difference between examining one request vs. summarizing millions of requests.">
+          <p class="quiz-question">What's the difference between an OTEL span and a Prometheus counter?</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>Spans are for errors, counters are for success cases</span>
+            </button>
+            <button class="quiz-option" data-value="b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>Spans are synchronous, counters are async</span>
+            </button>
+            <button class="quiz-option" data-value="c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>Spans track individual operations; counters aggregate totals over time</span>
+            </button>
+            <button class="quiz-option" data-value="d" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>They're the same thing with different names</span>
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <div class="quiz-question-block" data-correct="b" data-explanation-right="Correct! High cardinality creates one time series per unique label combo, exhausting memory." data-explanation-wrong="Think about what happens when you have millions of unique file paths as labels.">
+          <p class="quiz-question">Why doesn't PeteFS add a "file_path" label to petefs_read_total?</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>Prometheus doesn't support string labels</span>
+            </button>
+            <button class="quiz-option" data-value="b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>It would create unbounded cardinality (one series per file)</span>
+            </button>
+            <button class="quiz-option" data-value="c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>File paths contain slashes which break Prometheus</span>
+            </button>
+            <button class="quiz-option" data-value="d" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>The file path is already in the trace, so it's redundant</span>
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <button class="quiz-check-btn" onclick="checkQuiz('quiz-observability')">Check Answers</button>
+        <button class="quiz-reset-btn" onclick="resetQuiz('quiz-observability')">Reset</button>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">You've Built a Filesystem</h2>
+      <p>Congratulations! You now understand how PeteFS works from the ground up:</p>
+
+      <ul style="margin: var(--space-6) 0; padding-left: var(--space-8); line-height: var(--leading-loose);">
+        <li><strong>FUSE</strong> lets you build filesystems in userspace without kernel code</li>
+        <li><strong>The Node</strong> unifies files and directories with a single inode structure</li>
+        <li><strong>RWMutex</strong> provides thread-safe concurrent access with reader-writer semantics</li>
+        <li><strong>Dual-layer persistence</strong> balances speed (memory) and durability (disk + Postgres)</li>
+        <li><strong>Observability</strong> with OTEL and Prometheus makes production debugging possible</li>
+      </ul>
+
+      <p>These patterns apply far beyond filesystems. You'll see RWMutex in cache implementations, atomic counters in ID generators, temp-file-rename in configuration updates, and OTEL spans in microservices. The code may change, but the principles remain.</p>
+
+      <div class="callout callout-info" style="margin-top: var(--space-12);">
+        <span class="callout-icon">🚀</span>
+        <div class="callout-content">
+          <span class="callout-title">Next Steps</span>
+          <p>Clone the PeteFS repository, run <code>task run</code>, and mount it. Then open Jaeger (localhost:16686) and Grafana (localhost:3000). Create files, watch the traces appear in real-time. Break something. Fix it. That's how you learn systems programming — by building, breaking, and fixing real systems.</p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</section>

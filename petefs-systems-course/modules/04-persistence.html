@@ -1,0 +1,599 @@
+<section class="module" id="module-4" style="background: var(--color-bg-warm);">
+  <div class="module-content">
+    <header class="module-header">
+      <span class="module-number">04</span>
+      <h1 class="module-title">Dual-Layer Persistence</h1>
+      <p class="module-subtitle">Memory for speed, disk for durability, Postgres for metadata</p>
+    </header>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Why Two Layers?</h2>
+      <p>PeteFS keeps file content in memory (the Node.Content []byte slice) for fast reads, but persists everything to disk so you don't lose data on crash. Think of it like a <span class="term" data-definition="Write-through cache - writes go to both cache (fast) and backing store (durable) simultaneously">write-through cache</span>.</p>
+
+      <div class="icon-rows">
+        <div class="icon-row">
+          <div class="icon-circle" style="background: var(--color-accent-light); color: var(--color-accent);">⚡</div>
+          <div>
+            <strong>Memory Layer (in-memory tree)</strong>
+            <p>Fast reads/writes. Lost on crash. The Node structs with Content field.</p>
+          </div>
+        </div>
+        <div class="icon-row">
+          <div class="icon-circle" style="background: var(--color-info-light); color: var(--color-info);">💾</div>
+          <div>
+            <strong>Storage Layer (DiskStorage)</strong>
+            <p>Slower but durable. One file per inode in <code>.petefs-data/</code>. Survives crashes.</p>
+          </div>
+        </div>
+        <div class="icon-row">
+          <div class="icon-circle" style="background: var(--color-success-light); color: var(--color-success);">🗄️</div>
+          <div>
+            <strong>Metadata Layer (Postgres)</strong>
+            <p>Optional. Stores directory structure in DB. Enables tree restoration on mount.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Disk Storage: Atomic Writes</h2>
+      <p>When you write to a file, PeteFS updates both memory and disk. The disk write uses the classic <strong>temp-file-rename</strong> pattern:</p>
+
+      <div class="translation-block">
+        <div class="translation-code">
+          <span class="translation-label">DISK STORAGE</span>
+          <div class="code-line"><span class="code-keyword">func</span> (d *DiskStorage) <span class="code-function">Write</span>(</div>
+          <div class="code-line">  nodeID uint64,</div>
+          <div class="code-line">  content []byte</div>
+          <div class="code-line">) <span class="code-keyword">error</span> {</div>
+          <div class="code-line">  path := <span class="code-string">".petefs-data/1042.bin"</span></div>
+          <div class="code-line">  tmpPath := path + <span class="code-string">".tmp"</span></div>
+          <div class="code-line">  </div>
+          <div class="code-line">  <span class="code-comment">// Write to temp file</span></div>
+          <div class="code-line">  os.<span class="code-function">WriteFile</span>(tmpPath, content, <span class="code-number">0644</span>)</div>
+          <div class="code-line">  </div>
+          <div class="code-line">  <span class="code-comment">// Atomic rename</span></div>
+          <div class="code-line">  os.<span class="code-function">Rename</span>(tmpPath, path)</div>
+          <div class="code-line">}</div>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">ATOMICITY GUARANTEE</span>
+          <div class="translation-lines">
+            <div class="tl">Write content to a temporary file first (1042.bin.tmp).</div>
+            <div class="tl">If this crashes mid-write, the original 1042.bin is untouched.</div>
+            <div class="tl">Rename the temp file to the real path. On Unix, rename() is atomic — it either fully succeeds or fully fails.</div>
+            <div class="tl">Readers see either the old complete content or the new complete content, never a half-written file.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout callout-accent">
+        <span class="callout-icon">🔒</span>
+        <div class="callout-content">
+          <span class="callout-title">Why rename() is atomic</span>
+          <p>On POSIX systems, rename() is a single syscall that atomically swaps directory entries. The kernel guarantees no other process can observe the file in a partial state. This is the foundation of crash-safe updates in databases and filesystems.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">The Schema: Three Tables, One Tree</h2>
+      <p>The Postgres backend stores the entire filesystem state in three tables. Click each one to see its purpose.</p>
+
+      <div class="arch-diagram">
+        <div style="display: flex; gap: var(--space-4); flex-wrap: wrap; justify-content: center;">
+          <div class="arch-component" style="min-width: 160px; text-align: center;"
+               data-desc="Singleton table — always exactly one row (id = 1). Stores the schema format version (guards against incompatible upgrades on future PeteFS releases) and root_inode_id (the entry point for tree traversal at mount time). Read once at startup, never written again.">
+            <span class="arch-icon">⚙️</span>
+            <code>fs_meta</code>
+            <span style="font-size: var(--text-xs); color: var(--color-text-muted);">1 row · global state</span>
+          </div>
+          <div class="arch-component" style="min-width: 160px; text-align: center;"
+               data-desc="One row per filesystem object — both files and directories share this table. Stores POSIX metadata (mode, size, timestamps), a version counter incremented on every write, and for files only: content_backend + content_key pointing to where the blob lives on disk. A CHECK constraint makes the content fields mutually exclusive with 'dir' rows.">
+            <span class="arch-icon">📄</span>
+            <code>inodes</code>
+            <span style="font-size: var(--text-xs); color: var(--color-text-muted);">1 row per file or dir</span>
+          </div>
+          <div class="arch-component" style="min-width: 160px; text-align: center;"
+               data-desc="One row per named parent→child link. Encodes the directory tree as a set of edges: (parent_inode_id, name) → child_inode_id. The UNIQUE(child_inode_id) constraint means every inode has at most one parent — this is what makes it a strict tree with no hard links. ON DELETE CASCADE keeps it clean when inodes are removed.">
+            <span class="arch-icon">🔗</span>
+            <code>dir_entries</code>
+            <span style="font-size: var(--text-xs); color: var(--color-text-muted);">1 row per name lookup</span>
+          </div>
+        </div>
+        <p class="arch-description">Click a table above to see what it stores.</p>
+      </div>
+
+      <div class="callout callout-info">
+        <span class="callout-icon">🔢</span>
+        <div class="callout-content">
+          <span class="callout-title">inode_id_seq — the ID source</span>
+          <p>A Postgres sequence (<code>nextval('inode_id_seq')</code>) hands out new inode IDs atomically. It starts at 1000, reserving IDs 1–999 for bootstrapped objects like the root directory (always id = 1). The Go in-memory counter and the sequence are two independent allocators — <code>syncInodeCounter()</code> runs at startup to advance the in-memory counter past any IDs already in the DB.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">inodes: One Row Per Filesystem Object</h2>
+      <p>The <code>inodes</code> table stores everything FUSE needs to answer <code>Attr()</code> calls — permissions, size, timestamps — plus a pointer to the actual file content on disk.</p>
+
+      <div class="translation-block">
+        <div class="translation-code">
+          <span class="translation-label">SCHEMA</span>
+          <div class="code-line"><span class="code-keyword">create table</span> inodes (</div>
+          <div class="code-line">  id               <span class="code-function">bigint</span> <span class="code-keyword">primary key</span>,</div>
+          <div class="code-line">  kind             <span class="code-function">text</span> <span class="code-keyword">not null</span></div>
+          <div class="code-line">    check (kind in (<span class="code-string">'file'</span>, <span class="code-string">'dir'</span>)),</div>
+          <div class="code-line">  mode             <span class="code-function">bigint</span> <span class="code-keyword">not null</span>,</div>
+          <div class="code-line">  size             <span class="code-function">bigint</span> default <span class="code-number">0</span>,</div>
+          <div class="code-line">  mtime            <span class="code-function">timestamptz</span>,</div>
+          <div class="code-line">  ctime            <span class="code-function">timestamptz</span>,</div>
+          <div class="code-line">  atime            <span class="code-function">timestamptz</span>,</div>
+          <div class="code-line">  content_backend  <span class="code-function">text</span>,</div>
+          <div class="code-line">  content_key      <span class="code-function">text</span>,</div>
+          <div class="code-line">  version          <span class="code-function">bigint</span> default <span class="code-number">1</span>,</div>
+          <div class="code-line">  <span class="code-comment">-- files must have content fields;</span></div>
+          <div class="code-line">  <span class="code-comment">-- dirs must not have them</span></div>
+          <div class="code-line">  <span class="code-keyword">check</span> (</div>
+          <div class="code-line">    (kind = <span class="code-string">'dir'</span></div>
+          <div class="code-line">      <span class="code-keyword">and</span> content_backend <span class="code-keyword">is null</span></div>
+          <div class="code-line">      <span class="code-keyword">and</span> content_key <span class="code-keyword">is null</span>)</div>
+          <div class="code-line">    <span class="code-keyword">or</span></div>
+          <div class="code-line">    (kind = <span class="code-string">'file'</span></div>
+          <div class="code-line">      <span class="code-keyword">and</span> content_backend <span class="code-keyword">is not null</span></div>
+          <div class="code-line">      <span class="code-keyword">and</span> content_key <span class="code-keyword">is not null</span>)</div>
+          <div class="code-line">  )</div>
+          <div class="code-line">)</div>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">FIELD BY FIELD</span>
+          <div class="translation-lines">
+            <div class="tl"><strong>id</strong> — The inode number. Root is always 1; all others come from <code>inode_id_seq</code> (starts at 1000 to leave room for bootstrapped objects).</div>
+            <div class="tl"><strong>kind</strong> — <code>'file'</code> or <code>'dir'</code>. An inline CHECK restricts values; the main CHECK constraint then uses this to enforce which other fields must be present.</div>
+            <div class="tl"><strong>mode</strong> — POSIX permission bits as an integer (e.g. <code>0755</code> = rwxr-xr-x). Go's <code>os.FileMode</code> also stores the dir/file type bit here.</div>
+            <div class="tl"><strong>mtime / ctime / atime</strong> — Last modified, last metadata-changed, and last accessed times. FUSE reads these directly to answer <code>stat()</code>.</div>
+            <div class="tl"><strong>content_backend / content_key</strong> — For files only: <em>where</em> the blob lives. <code>content_key</code> becomes the storage filename (e.g. <code>1042.bin</code>). Must be NULL for dirs — enforced by the CHECK.</div>
+            <div class="tl"><strong>version</strong> — Incremented by 1 on every write (<code>version = version + 1</code>). Starts at 1. Guards against stale metadata and enables cache invalidation.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout callout-accent">
+        <span class="callout-icon">🛡️</span>
+        <div class="callout-content">
+          <span class="callout-title">The mutually exclusive CHECK is a last line of defence</span>
+          <p>Directories must have NULL content fields; files must have non-NULL ones. This is enforced at the database level — not just in application code. If a bug in Go ever inserts a file row without a <code>content_key</code>, Postgres rejects the insert before it reaches disk. Schema constraints catch what code review misses.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">dir_entries: Edges Make a Tree</h2>
+      <p>A filesystem is a tree: nodes are inodes, edges are named parent→child links. <code>dir_entries</code> stores those edges — and its constraints are what make it a <em>tree</em> rather than an arbitrary graph.</p>
+
+      <div class="translation-block">
+        <div class="translation-code">
+          <span class="translation-label">SCHEMA</span>
+          <div class="code-line"><span class="code-keyword">create table</span> dir_entries (</div>
+          <div class="code-line">  parent_inode_id  <span class="code-function">bigint</span> <span class="code-keyword">not null</span></div>
+          <div class="code-line">    <span class="code-keyword">references</span> inodes(id)</div>
+          <div class="code-line">    <span class="code-keyword">on delete cascade</span>,</div>
+          <div class="code-line"></div>
+          <div class="code-line">  name             <span class="code-function">text</span> <span class="code-keyword">not null</span>,</div>
+          <div class="code-line"></div>
+          <div class="code-line">  child_inode_id   <span class="code-function">bigint</span> <span class="code-keyword">not null</span></div>
+          <div class="code-line">    <span class="code-keyword">references</span> inodes(id)</div>
+          <div class="code-line">    <span class="code-keyword">on delete cascade</span>,</div>
+          <div class="code-line"></div>
+          <div class="code-line">  <span class="code-keyword">primary key</span> (parent_inode_id, name),</div>
+          <div class="code-line">  <span class="code-keyword">unique</span> (child_inode_id)</div>
+          <div class="code-line">)</div>
+        </div>
+        <div class="translation-english">
+          <span class="translation-label">CONSTRAINT BREAKDOWN</span>
+          <div class="translation-lines">
+            <div class="tl"><strong>PRIMARY KEY (parent_inode_id, name)</strong> — Within a directory, names must be unique. Two files can't both be called <code>report.txt</code> in the same folder. This is the composite key for name lookups: given a parent dir and a filename, find the child.</div>
+            <div class="tl"><strong>UNIQUE (child_inode_id)</strong> — Each inode can appear as a child in at most one row. This is what makes it a <em>tree</em>: every file has exactly one parent, hard links are impossible. Without this, the same inode could live in multiple directories.</div>
+            <div class="tl"><strong>ON DELETE CASCADE (parent)</strong> — Delete a directory inode and all its dir_entry rows disappear automatically. No orphaned "ghost" entries pointing to a deleted parent.</div>
+            <div class="tl"><strong>ON DELETE CASCADE (child)</strong> — Delete any inode and its entry in its parent directory vanishes. The tree stays consistent without a separate cleanup query.</div>
+            <div class="tl"><strong>name lives here, not on inodes</strong> — A node's name is an edge property, not a node property. This means renaming is a single UPDATE on dir_entries — the inode row is untouched, its timestamps and version don't change.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Restoring the Tree at Mount</h2>
+      <p>In memory-only mode, the directory structure is lost on crash. In Postgres mode, <code>LoadTree()</code> runs once at startup to reconstruct it from the database in four phases:</p>
+
+      <div class="step-cards">
+        <div class="step-card">
+          <div class="step-num">1</div>
+          <div class="step-body">
+            <strong>Fetch all inodes from DB</strong>
+            <p>Bulk-loads every row from <code>inodes</code>. Creates disconnected Node structs — no parent/child links yet, Children maps are empty.</p>
+          </div>
+        </div>
+        <div class="step-card">
+          <div class="step-num">2</div>
+          <div class="step-body">
+            <strong>Load blobs from disk</strong>
+            <p>For each file node, reads <code>.petefs-data/{inode}.bin</code> into <code>Node.Content</code>. Directories get an empty Children map instead.</p>
+          </div>
+        </div>
+        <div class="step-card">
+          <div class="step-num">3</div>
+          <div class="step-body">
+            <strong>Wire the tree via dir_entries</strong>
+            <p>Iterates every edge row: sets <code>child.Name</code>, <code>child.Parent = parent</code>, and inserts into <code>parent.Children[name]</code>. This is what connects the graph.</p>
+          </div>
+        </div>
+        <div class="step-card">
+          <div class="step-num">4</div>
+          <div class="step-body">
+            <strong>Sync the in-memory inode counter</strong>
+            <p>Advances the global atomic counter past the highest restored ID, so memory-mode paths don't collide with IDs already assigned by the Postgres sequence.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Crash Recovery Scenarios</h2>
+
+      <div class="quiz-container" id="quiz-persistence">
+        <div class="quiz-question-block" data-correct="b" data-explanation-right="Exactly! The rename() happens after the write completes, so you see either the old version (if crash before rename) or the new version (if crash after)." data-explanation-wrong="The temp-file-rename pattern specifically prevents partial writes from being visible.">
+          <p class="quiz-question">PeteFS crashes while writing 1MB to a file. DiskStorage wrote 500KB to the .tmp file, then crashed before the rename(). What does a reader see?</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>The first 500KB of new data, then garbage</span>
+            </button>
+            <button class="quiz-option" data-value="b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>The old, complete file content (the .tmp file is ignored)</span>
+            </button>
+            <button class="quiz-option" data-value="c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>An I/O error when trying to read</span>
+            </button>
+            <button class="quiz-option" data-value="d" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>500KB of new data (partial write is visible)</span>
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <div class="quiz-question-block" data-correct="c" data-explanation-right="Correct! Without Postgres mode, the tree exists only in memory, so it's lost on crash." data-explanation-wrong="Think about where the directory structure is stored in memory-only mode.">
+          <p class="quiz-question">In memory-only mode (no Postgres), PeteFS crashes. The .petefs-data/ directory has all your file blobs. What happens on remount?</p>
+          <div class="quiz-options">
+            <button class="quiz-option" data-value="a" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>PeteFS scans .petefs-data/ and recreates the tree</span>
+            </button>
+            <button class="quiz-option" data-value="b" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>The filesystem is corrupted and won't mount</span>
+            </button>
+            <button class="quiz-option" data-value="c" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>You see an empty filesystem (directory tree is lost, only blobs remain)</span>
+            </button>
+            <button class="quiz-option" data-value="d" onclick="selectOption(this)">
+              <span class="quiz-option-radio"></span>
+              <span>The full tree is restored from a hidden .petefs.snapshot file</span>
+            </button>
+          </div>
+          <div class="quiz-feedback"></div>
+        </div>
+
+        <button class="quiz-check-btn" onclick="checkQuiz('quiz-persistence')">Check Answers</button>
+        <button class="quiz-reset-btn" onclick="resetQuiz('quiz-persistence')">Reset</button>
+      </div>
+    </div>
+
+    <div class="screen animate-in">
+      <h2 class="screen-heading">Animation: Building the Tree</h2>
+      <p>Step through each phase of <code>LoadTree()</code> and watch the in-memory tree assemble from Postgres queries and disk reads. Each phase maps directly to a function in <code>metadata_postgres.go</code>.</p>
+
+      <style>
+        .tv-wrap{background:var(--color-surface);border-radius:var(--radius-lg);padding:var(--space-6);box-shadow:var(--shadow-md);margin:var(--space-8) 0}
+        .tv-ph{display:flex;align-items:flex-start;gap:var(--space-3);margin-bottom:var(--space-5);padding-bottom:var(--space-4);border-bottom:1px solid var(--color-border)}
+        .tv-badge{background:var(--color-accent);color:#fff;border-radius:var(--radius-full);padding:2px 10px;font-family:var(--font-mono);font-size:.68rem;white-space:nowrap;flex-shrink:0;margin-top:1px}
+        .tv-lbl{font-family:var(--font-mono);font-size:.7rem;color:var(--color-text-secondary);flex:1;line-height:1.5}
+        .tv-stage{display:grid;grid-template-columns:195px 1fr;gap:var(--space-4)}
+        @media(max-width:600px){.tv-stage{grid-template-columns:1fr}}
+        .tv-dbp{border-right:1px dashed var(--color-border);padding-right:var(--space-4)}
+        @media(max-width:600px){.tv-dbp{border-right:none;padding-right:0;border-bottom:1px dashed var(--color-border);padding-bottom:var(--space-4)}}
+        .tv-ptitle{font-family:var(--font-mono);font-size:.62rem;text-transform:uppercase;letter-spacing:.1em;color:var(--color-text-muted);margin-bottom:var(--space-2)}
+        .tv-sql{background:var(--color-bg-code);color:#A6E3A1;font-family:var(--font-mono);font-size:.63rem;padding:var(--space-2) var(--space-3);border-radius:var(--radius-sm);margin-bottom:var(--space-3);min-height:4.2em;white-space:pre;line-height:1.55;transition:color .3s}
+        .tv-tname{font-family:var(--font-mono);font-size:.58rem;color:var(--color-text-muted);text-transform:uppercase;letter-spacing:.08em;margin:var(--space-2) 0 2px}
+        .tv-drow{display:flex;align-items:center;gap:4px;padding:2px var(--space-2);border-radius:4px;font-family:var(--font-mono);font-size:.6rem;color:var(--color-text-secondary);transition:background .2s,color .2s;line-height:1.4}
+        .tv-drow.act{background:var(--color-accent-light);color:var(--color-accent)}
+        .tv-drow.done{opacity:.35}
+        .tv-area{position:relative;height:280px;background:var(--color-bg-warm);border-radius:var(--radius-md);overflow:hidden}
+        .tv-node{position:absolute;display:flex;flex-direction:column;align-items:center;gap:2px;transform:translate(-50%,-50%);opacity:0;transition:left .7s cubic-bezier(.16,1,.3,1),top .7s cubic-bezier(.16,1,.3,1),opacity .35s;pointer-events:none;width:54px;z-index:1}
+        .tv-node.vis{opacity:1}
+        .tv-nc{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-family:var(--font-mono);font-size:.58rem;font-weight:700;border:2px solid;transition:background .45s,border-color .45s,box-shadow .45s;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+        .tv-nl{font-family:var(--font-mono);font-size:.5rem;color:var(--color-text-muted);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:54px}
+        .tv-node.dir  .tv-nc{background:var(--color-info-light);border-color:var(--color-info);color:var(--color-info)}
+        .tv-node.file .tv-nc{background:var(--color-surface);border-color:var(--color-border);color:var(--color-text-muted)}
+        .tv-node.file.loaded .tv-nc{background:var(--color-accent-light);border-color:var(--color-accent);color:var(--color-accent)}
+        .tv-node.root .tv-nc{background:var(--color-success-light);border-color:var(--color-success);color:var(--color-success);width:40px;height:40px;font-size:.62rem}
+        .tv-edge{stroke:var(--color-accent-muted);stroke-width:1.5;fill:none;opacity:0;transition:opacity .45s}
+        .tv-edge.vis{opacity:1}
+        .tv-ctrl{display:flex;gap:var(--space-2);margin-top:var(--space-5);padding-top:var(--space-4);border-top:1px solid var(--color-border-light);align-items:center;flex-wrap:wrap}
+        .tv-btn{padding:var(--space-1) var(--space-4);border-radius:var(--radius-sm);border:1.5px solid var(--color-border);background:var(--color-surface);font-family:var(--font-mono);font-size:.7rem;cursor:pointer;transition:all var(--duration-fast);color:var(--color-text)}
+        .tv-btn:hover{border-color:var(--color-accent);color:var(--color-accent);background:var(--color-accent-light)}
+        .tv-btn:disabled{opacity:.32;cursor:default;pointer-events:none}
+        .tv-legend{display:flex;gap:var(--space-3);flex-wrap:wrap;margin-top:var(--space-2);font-family:var(--font-mono);font-size:.58rem;color:var(--color-text-muted)}
+        .tv-li{display:flex;align-items:center;gap:3px}
+        .tv-li-dot{width:11px;height:11px;border-radius:50%;border:2px solid;flex-shrink:0}
+      </style>
+
+      <div class="tv-wrap" id="tv-wrap">
+        <div class="tv-ph">
+          <span class="tv-badge" id="tv-badge">Phase 0 / 4</span>
+          <span class="tv-lbl" id="tv-lbl">Press "Next Phase →" to step through LoadTree() phase by phase</span>
+        </div>
+        <div class="tv-stage">
+          <div class="tv-dbp">
+            <div class="tv-ptitle">PostgreSQL</div>
+            <pre class="tv-sql" id="tv-sql">-- waiting to start</pre>
+            <div class="tv-tname">inodes</div>
+            <div id="tv-irows"></div>
+            <div id="tv-esect" style="display:none">
+              <div class="tv-tname">dir_entries</div>
+              <div id="tv-erows"></div>
+            </div>
+          </div>
+          <div>
+            <div class="tv-ptitle" id="tv-mtitle">Memory (empty)</div>
+            <div class="tv-area" id="tv-area">
+              <svg id="tv-svg" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible"></svg>
+            </div>
+            <div class="tv-legend">
+              <span class="tv-li"><span class="tv-li-dot" style="background:var(--color-success-light);border-color:var(--color-success)"></span>root dir</span>
+              <span class="tv-li"><span class="tv-li-dot" style="background:var(--color-info-light);border-color:var(--color-info)"></span>directory</span>
+              <span class="tv-li"><span class="tv-li-dot" style="background:var(--color-surface);border-color:var(--color-border)"></span>file (no blob)</span>
+              <span class="tv-li"><span class="tv-li-dot" style="background:var(--color-accent-light);border-color:var(--color-accent)"></span>file + blob loaded</span>
+            </div>
+          </div>
+        </div>
+        <div class="tv-ctrl">
+          <button class="tv-btn" id="tv-nbtn" onclick="tvNext()">Next Phase →</button>
+          <button class="tv-btn" id="tv-abtn" onclick="tvAuto()">▶ Auto Play</button>
+          <button class="tv-btn" onclick="tvReset()">↺ Reset</button>
+          <span style="margin-left:auto;font-family:var(--font-mono);font-size:.7rem;color:var(--color-text-muted)">inodeCounter: <b id="tv-ctr" style="color:var(--color-accent)">0</b></span>
+        </div>
+      </div>
+
+      <script>
+      (function(){
+        'use strict';
+        var NODES=[
+          {id:1,   kind:'dir', name:'/',          root:true},
+          {id:1001,kind:'dir', name:'txt/'},
+          {id:1002,kind:'file',name:'readme.txt'},
+          {id:1003,kind:'file',name:'notes.txt'},
+          {id:1004,kind:'dir', name:'pdf/'},
+          {id:1005,kind:'file',name:'report.pdf'},
+          {id:1006,kind:'dir', name:'other/'},
+          {id:1007,kind:'file',name:'config'}
+        ];
+        var EDGES=[
+          {p:1,   name:'txt',       c:1001},
+          {p:1,   name:'pdf',       c:1004},
+          {p:1,   name:'other',     c:1006},
+          {p:1001,name:'readme.txt',c:1002},
+          {p:1001,name:'notes.txt', c:1003},
+          {p:1004,name:'report.pdf',c:1005},
+          {p:1006,name:'config',    c:1007}
+        ];
+        // Final tree positions [x%, y%] — centered in container
+        var TP={
+          1:   [50,10],
+          1001:[17,40], 1004:[50,40], 1006:[83,40],
+          1002:[ 7,76], 1003:[27,76], 1005:[50,76], 1007:[83,76]
+        };
+        // Scattered "unconnected" positions for phase 1
+        var SP={
+          1:   [22,14], 1001:[74,9],  1002:[88,36],
+          1003:[60,53], 1004:[13,60], 1005:[79,71],
+          1006:[42,81], 1007:[11,84]
+        };
+        var SQLS=[
+          '-- waiting to start',
+          'SELECT id, kind, mode, size,\n  mtime, content_backend,\n  content_key\nFROM inodes',
+          '-- buildNodes():\n-- os.ReadFile(".petefs-data/{id}.bin")\n-- for each file inode',
+          'SELECT parent_inode_id, name,\n  child_inode_id\nFROM dir_entries',
+          '-- syncInodeCounter():\n-- atomic.CompareAndSwap until\n-- counter >= max restored ID'
+        ];
+        var LBLS=[
+          'Press "Next Phase →" to step through LoadTree() phase by phase',
+          'Phase 1 — fetchTreeData(): bulk-loading all inode rows from Postgres',
+          'Phase 2 — buildNodes(): creating disconnected Nodes, reading file blobs from disk',
+          'Phase 3 — wireTree(): connecting each parent→child edge from dir_entries',
+          'Phase 4 — syncInodeCounter(): advancing in-memory counter past highest restored ID ✓'
+        ];
+        var phase=0, autoTimer=null;
+
+        function gel(id){return document.getElementById(id);}
+
+        function init(){
+          var ir=gel('tv-irows');
+          if(!ir) return;
+          ir.innerHTML=NODES.map(function(n){
+            return '<div class="tv-drow" id="tvr'+n.id+'">'+
+              '<span style="margin-right:2px">'+(n.kind==='dir'?'📁':'📄')+'</span>'+
+              '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+n.name+'</span>'+
+              '<span style="opacity:.4">#'+n.id+'</span></div>';
+          }).join('');
+          gel('tv-erows').innerHTML=EDGES.map(function(e,i){
+            return '<div class="tv-drow" id="tve'+i+'">'+
+              '<span style="opacity:.4">#'+e.p+'</span>'+
+              '<span style="flex:1;text-align:center;overflow:hidden;padding:0 2px">'+e.name+'</span>'+
+              '<span style="opacity:.4">#'+e.c+'</span></div>';
+          }).join('');
+          var area=gel('tv-area');
+          NODES.forEach(function(n){
+            var el=document.createElement('div');
+            el.className='tv-node '+n.kind+(n.root?' root':'');
+            el.id='tvn'+n.id;
+            el.innerHTML='<div class="tv-nc">'+n.id+'</div><div class="tv-nl">'+n.name+'</div>';
+            el.style.left=SP[n.id][0]+'%';
+            el.style.top =SP[n.id][1]+'%';
+            area.appendChild(el);
+          });
+          var svg=gel('tv-svg');
+          EDGES.forEach(function(e,i){
+            var path=document.createElementNS('http://www.w3.org/2000/svg','path');
+            path.id='tvedge'+i;
+            path.setAttribute('class','tv-edge');
+            svg.appendChild(path);
+          });
+          window.addEventListener('resize', redrawPaths);
+        }
+
+        function redrawPaths(){
+          var area=gel('tv-area');
+          if(!area) return;
+          var w=area.offsetWidth, h=area.offsetHeight;
+          EDGES.forEach(function(e,i){
+            var p1=TP[e.p], p2=TP[e.c];
+            var x1=w*p1[0]/100, y1=h*p1[1]/100;
+            var x2=w*p2[0]/100, y2=h*p2[1]/100;
+            var ym=(y1+y2)/2;
+            var path=gel('tvedge'+i);
+            if(path) path.setAttribute('d','M'+x1+' '+y1+' C'+x1+' '+ym+' '+x2+' '+ym+' '+x2+' '+y2);
+          });
+        }
+
+        function setHdr(ph, mtitle){
+          gel('tv-sql').textContent=SQLS[ph];
+          gel('tv-lbl').textContent=LBLS[ph];
+          gel('tv-badge').textContent='Phase '+ph+' / 4'+(ph===4?' ✓':'');
+          gel('tv-mtitle').textContent=mtitle;
+        }
+
+        function rowFlash(el){
+          if(!el) return;
+          el.classList.add('act');
+          setTimeout(function(){el.classList.remove('act');el.classList.add('done');}, 420);
+        }
+
+        function phase1(){
+          setHdr(1,'Memory (nodes loading…)');
+          NODES.forEach(function(n,i){
+            setTimeout(function(){
+              rowFlash(gel('tvr'+n.id));
+              var node=gel('tvn'+n.id);
+              if(node) node.classList.add('vis');
+            }, i*180);
+          });
+        }
+
+        function phase2(){
+          setHdr(2,'Memory (loading blobs…)');
+          var files=NODES.filter(function(n){return n.kind==='file';});
+          files.forEach(function(n,i){
+            setTimeout(function(){
+              var row=gel('tvr'+n.id);
+              if(row){row.classList.remove('done');rowFlash(row);}
+              var node=gel('tvn'+n.id);
+              if(node) node.classList.add('loaded');
+            }, i*220);
+          });
+        }
+
+        function phase3(){
+          setHdr(3,'Memory (wiring tree…)');
+          gel('tv-esect').style.display='block';
+          // Move all nodes to their tree positions
+          NODES.forEach(function(n){
+            var node=gel('tvn'+n.id);
+            if(node){node.style.left=TP[n.id][0]+'%'; node.style.top=TP[n.id][1]+'%';}
+          });
+          // Redraw path geometry after a tick (so node positions settle)
+          setTimeout(function(){
+            redrawPaths();
+            // Stagger edge appearance alongside dir_entry row highlights
+            EDGES.forEach(function(e,i){
+              setTimeout(function(){
+                rowFlash(gel('tve'+i));
+                var edge=gel('tvedge'+i);
+                if(edge) edge.classList.add('vis');
+              }, i*310);
+            });
+          }, 50);
+        }
+
+        function phase4(){
+          setHdr(4,'Memory — tree ready ✓');
+          gel('tv-nbtn').disabled=true;
+          var val=0, target=1007, ctr=gel('tv-ctr');
+          var step=Math.ceil(target/28);
+          var iv=setInterval(function(){
+            val=Math.min(val+step, target);
+            if(ctr) ctr.textContent=val;
+            if(val>=target) clearInterval(iv);
+          }, 38);
+        }
+
+        var PHASES=[null, phase1, phase2, phase3, phase4];
+
+        window.tvNext=function(){
+          if(phase>=4) return;
+          phase++;
+          PHASES[phase]();
+        };
+
+        window.tvReset=function(){
+          phase=0;
+          if(autoTimer){clearTimeout(autoTimer); autoTimer=null;}
+          setHdr(0,'Memory (empty)');
+          gel('tv-esect').style.display='none';
+          gel('tv-ctr').textContent='0';
+          gel('tv-nbtn').disabled=false;
+          gel('tv-abtn').disabled=false;
+          NODES.forEach(function(n){
+            var row=gel('tvr'+n.id); if(row) row.className='tv-drow';
+            var node=gel('tvn'+n.id);
+            if(node){
+              node.className='tv-node '+n.kind+(n.root?' root':'');
+              node.style.left=SP[n.id][0]+'%';
+              node.style.top =SP[n.id][1]+'%';
+            }
+          });
+          EDGES.forEach(function(e,i){
+            var row=gel('tve'+i); if(row) row.className='tv-drow';
+            var edge=gel('tvedge'+i); if(edge) edge.classList.remove('vis');
+          });
+        };
+
+        window.tvAuto=function(){
+          if(autoTimer || phase>=4) return;
+          gel('tv-abtn').disabled=true;
+          function step(){
+            if(phase>=4){autoTimer=null; return;}
+            tvNext();
+            // Phase 3 needs extra time: edges stagger at 310ms each + settle
+            var delay=(phase===3) ? (EDGES.length*310+1000) : 2000;
+            autoTimer=setTimeout(function(){autoTimer=null; step();}, delay);
+          }
+          step();
+        };
+
+        // Init after current parse cycle so DOM elements exist
+        setTimeout(init, 0);
+      })();
+      </script>
+    </div>
+
+    <div class="screen animate-in">
+      <p>★ <strong>Insight:</strong> The dual-layer architecture separates concerns: memory handles concurrency and performance, disk handles durability, and Postgres handles metadata durability. Each layer has one job and does it well. This is the Unix philosophy applied to storage systems.</p>
+    </div>
+
+  </div>
+</section>
