@@ -276,3 +276,70 @@ func TestCreateDir_Duplicate(t *testing.T) {
 		t.Fatalf("duplicate CreateDir() = %v, want ErrMetadataAlreadyExists", err)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// CreateFile
+// ---------------------------------------------------------------------------
+
+func TestCreateFile_Persists(t *testing.T) {
+	truncateTables(t)
+	t.Cleanup(func() { truncateTables(t) })
+
+	ctx := context.Background()
+	if err := testStore.Init(ctx); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+
+	fileID, err := testStore.AllocateInodeID(ctx)
+	if err != nil {
+		t.Fatalf("AllocateInodeID() error = %v", err)
+	}
+
+	now := time.Now()
+	if err := testStore.CreateFile(ctx, 1, "hello.txt", 0o644, fileID, now, "disk", "blob-key-1"); err != nil {
+		t.Fatalf("CreateFile() error = %v", err)
+	}
+
+	var kind, backend, key string
+	err = testDB.QueryRowContext(ctx,
+		`SELECT kind, content_backend, content_key FROM inodes WHERE id = $1`, int64(fileID),
+	).Scan(&kind, &backend, &key)
+	if err != nil {
+		t.Fatalf("read inode: %v", err)
+	}
+	if kind != "file" {
+		t.Fatalf("kind = %q, want file", kind)
+	}
+	if backend != "disk" {
+		t.Fatalf("content_backend = %q, want disk", backend)
+	}
+	if key != "blob-key-1" {
+		t.Fatalf("content_key = %q, want blob-key-1", key)
+	}
+}
+
+func TestCreateFile_Duplicate(t *testing.T) {
+	truncateTables(t)
+	t.Cleanup(func() { truncateTables(t) })
+
+	ctx := context.Background()
+	if err := testStore.Init(ctx); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+
+	fileID, err := testStore.AllocateInodeID(ctx)
+	if err != nil {
+		t.Fatalf("AllocateInodeID() error = %v", err)
+	}
+
+	now := time.Now()
+	if err := testStore.CreateFile(ctx, 1, "a.txt", 0o644, fileID, now, "disk", "key-a"); err != nil {
+		t.Fatalf("first CreateFile() error = %v", err)
+	}
+
+	// Same inodeID again — unique constraint on inodes.id fires.
+	err = testStore.CreateFile(ctx, 1, "b.txt", 0o644, fileID, now, "disk", "key-b")
+	if !errors.Is(err, ErrMetadataAlreadyExists) {
+		t.Fatalf("duplicate CreateFile() = %v, want ErrMetadataAlreadyExists", err)
+	}
+}
