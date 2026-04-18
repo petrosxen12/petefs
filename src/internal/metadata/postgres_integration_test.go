@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	tc "github.com/testcontainers/testcontainers-go"
@@ -202,5 +203,76 @@ func TestAllocateInodeID_Monotonic(t *testing.T) {
 	}
 	if id3 <= id2 {
 		t.Fatalf("id3 (%d) not strictly greater than id2 (%d)", id3, id2)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// CreateDir
+// ---------------------------------------------------------------------------
+
+func TestCreateDir_Persists(t *testing.T) {
+	truncateTables(t)
+	t.Cleanup(func() { truncateTables(t) })
+
+	ctx := context.Background()
+	if err := testStore.Init(ctx); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+
+	dirID, err := testStore.AllocateInodeID(ctx)
+	if err != nil {
+		t.Fatalf("AllocateInodeID() error = %v", err)
+	}
+
+	now := time.Now()
+	if err := testStore.CreateDir(ctx, 1, "subdir", 0o755, dirID, now); err != nil {
+		t.Fatalf("CreateDir() error = %v", err)
+	}
+
+	// Inode row must exist with kind='dir'.
+	var kind string
+	if err := testDB.QueryRowContext(ctx, `SELECT kind FROM inodes WHERE id = $1`, int64(dirID)).Scan(&kind); err != nil {
+		t.Fatalf("read inode: %v", err)
+	}
+	if kind != "dir" {
+		t.Fatalf("kind = %q, want dir", kind)
+	}
+
+	// dir_entries edge must link root → subdir under name "subdir".
+	var childID int64
+	err = testDB.QueryRowContext(ctx,
+		`SELECT child_inode_id FROM dir_entries WHERE parent_inode_id = 1 AND name = 'subdir'`,
+	).Scan(&childID)
+	if err != nil {
+		t.Fatalf("read dir_entry: %v", err)
+	}
+	if uint64(childID) != dirID {
+		t.Fatalf("dir_entry child_inode_id = %d, want %d", childID, dirID)
+	}
+}
+
+func TestCreateDir_Duplicate(t *testing.T) {
+	truncateTables(t)
+	t.Cleanup(func() { truncateTables(t) })
+
+	ctx := context.Background()
+	if err := testStore.Init(ctx); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+
+	dirID, err := testStore.AllocateInodeID(ctx)
+	if err != nil {
+		t.Fatalf("AllocateInodeID() error = %v", err)
+	}
+
+	now := time.Now()
+	if err := testStore.CreateDir(ctx, 1, "dupe", 0o755, dirID, now); err != nil {
+		t.Fatalf("first CreateDir() error = %v", err)
+	}
+
+	// Second call reusing the same inodeID — unique constraint on inodes.id fires.
+	err = testStore.CreateDir(ctx, 1, "dupe2", 0o755, dirID, now)
+	if !errors.Is(err, ErrMetadataAlreadyExists) {
+		t.Fatalf("duplicate CreateDir() = %v, want ErrMetadataAlreadyExists", err)
 	}
 }
