@@ -343,3 +343,68 @@ func TestCreateFile_Duplicate(t *testing.T) {
 		t.Fatalf("duplicate CreateFile() = %v, want ErrMetadataAlreadyExists", err)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// UpdateFileAfterWrite
+// ---------------------------------------------------------------------------
+
+func TestUpdateFileAfterWrite_UpdatesRow(t *testing.T) {
+	truncateTables(t)
+	t.Cleanup(func() { truncateTables(t) })
+
+	ctx := context.Background()
+	if err := testStore.Init(ctx); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+
+	fileID, err := testStore.AllocateInodeID(ctx)
+	if err != nil {
+		t.Fatalf("AllocateInodeID() error = %v", err)
+	}
+
+	now := time.Now()
+	if err := testStore.CreateFile(ctx, 1, "data.bin", 0o644, fileID, now, "disk", "blob-key"); err != nil {
+		t.Fatalf("CreateFile() error = %v", err)
+	}
+
+	newMtime := now.Add(5 * time.Second)
+	if err := testStore.UpdateFileAfterWrite(ctx, fileID, 512, newMtime); err != nil {
+		t.Fatalf("UpdateFileAfterWrite() error = %v", err)
+	}
+
+	var size, version int64
+	var mtime time.Time
+	err = testDB.QueryRowContext(ctx,
+		`SELECT size, version, mtime FROM inodes WHERE id = $1`, int64(fileID),
+	).Scan(&size, &version, &mtime)
+	if err != nil {
+		t.Fatalf("read inode after update: %v", err)
+	}
+	if size != 512 {
+		t.Fatalf("size = %d, want 512", size)
+	}
+	if version != 2 {
+		t.Fatalf("version = %d, want 2 (incremented from 1)", version)
+	}
+	// Postgres stores timestamptz at microsecond precision; truncate both sides before comparing.
+	wantMtime := newMtime.UTC().Truncate(time.Microsecond)
+	gotMtime := mtime.UTC().Truncate(time.Microsecond)
+	if !gotMtime.Equal(wantMtime) {
+		t.Fatalf("mtime = %v, want %v", gotMtime, wantMtime)
+	}
+}
+
+func TestUpdateFileAfterWrite_MissingInode(t *testing.T) {
+	truncateTables(t)
+	t.Cleanup(func() { truncateTables(t) })
+
+	ctx := context.Background()
+	if err := testStore.Init(ctx); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+
+	err := testStore.UpdateFileAfterWrite(ctx, 99999, 100, time.Now())
+	if !errors.Is(err, ErrMetadataNotFound) {
+		t.Fatalf("UpdateFileAfterWrite() on missing inode = %v, want ErrMetadataNotFound", err)
+	}
+}
