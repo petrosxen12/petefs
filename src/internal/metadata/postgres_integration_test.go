@@ -9,7 +9,6 @@ import (
 	"log"
 	"os"
 	"testing"
-	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	tc "github.com/testcontainers/testcontainers-go"
@@ -80,7 +79,91 @@ func truncateTables(t *testing.T) {
 	}
 }
 
-// Ensure the imported packages are used (they are — this silences linters
-// during the scaffold phase before individual test functions reference them).
-var _ = errors.New
-var _ = time.Now
+// ---------------------------------------------------------------------------
+// Init
+// ---------------------------------------------------------------------------
+
+func TestInit_FreshDatabase(t *testing.T) {
+	truncateTables(t)
+	t.Cleanup(func() { truncateTables(t) })
+
+	ctx := context.Background()
+	if err := testStore.Init(ctx); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+
+	// Verify fs_meta row exists with the correct format version.
+	var storedVersion int
+	var rootID int64
+	err := testDB.QueryRowContext(ctx,
+		`SELECT storage_format_version, root_inode_id FROM fs_meta WHERE id = 1`,
+	).Scan(&storedVersion, &rootID)
+	if err != nil {
+		t.Fatalf("read fs_meta: %v", err)
+	}
+	if storedVersion != metadataFormatVersion {
+		t.Fatalf("storage_format_version = %d, want %d", storedVersion, metadataFormatVersion)
+	}
+	if rootID != 1 {
+		t.Fatalf("root_inode_id = %d, want 1", rootID)
+	}
+
+	// Verify root inode exists as a directory.
+	var kind string
+	if err := testDB.QueryRowContext(ctx, `SELECT kind FROM inodes WHERE id = 1`).Scan(&kind); err != nil {
+		t.Fatalf("read root inode: %v", err)
+	}
+	if kind != "dir" {
+		t.Fatalf("root inode kind = %q, want dir", kind)
+	}
+}
+
+func TestInit_Idempotent(t *testing.T) {
+	truncateTables(t)
+	t.Cleanup(func() { truncateTables(t) })
+
+	ctx := context.Background()
+	if err := testStore.Init(ctx); err != nil {
+		t.Fatalf("first Init() error = %v", err)
+	}
+	if err := testStore.Init(ctx); err != nil {
+		t.Fatalf("second Init() error = %v", err)
+	}
+
+	// Exactly one fs_meta row after two Init() calls.
+	var count int
+	if err := testDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM fs_meta`).Scan(&count); err != nil {
+		t.Fatalf("count fs_meta: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("fs_meta row count = %d after two Init() calls, want 1", count)
+	}
+}
+
+func TestInit_FormatVersionMismatch(t *testing.T) {
+	truncateTables(t)
+	t.Cleanup(func() { truncateTables(t) })
+
+	ctx := context.Background()
+
+	// Insert a root inode and an fs_meta row with an incompatible format version.
+	// Tables already exist (created by TestMain), so we just insert rows directly.
+	_, err := testDB.ExecContext(ctx,
+		`INSERT INTO inodes (id, kind, mode, size, mtime, ctime, atime) VALUES (1, 'dir', $1, 0, now(), now(), now())`,
+		int64(os.ModeDir|0o755),
+	)
+	if err != nil {
+		t.Fatalf("insert root inode: %v", err)
+	}
+	_, err = testDB.ExecContext(ctx,
+		`INSERT INTO fs_meta (id, storage_format_version, root_inode_id, created_at, updated_at) VALUES (1, 9999, 1, now(), now())`,
+	)
+	if err != nil {
+		t.Fatalf("insert bad fs_meta: %v", err)
+	}
+
+	err = testStore.Init(ctx)
+	if !errors.Is(err, ErrMetadataFormatUnsupported) {
+		t.Fatalf("Init() with wrong version = %v, want ErrMetadataFormatUnsupported", err)
+	}
+}
