@@ -102,6 +102,12 @@ tasks:
       - go tool cover -html=../{{.BUILD_DIR}}/coverage.out -o ../{{.BUILD_DIR}}/coverage.html
       - echo "Coverage report generated at {{.BUILD_DIR}}/coverage.html"
 
+  test:integration:
+    desc: Run integration tests against a real Postgres container (requires Docker)
+    dir: "{{.SRC_DIR}}"
+    cmds:
+      - go test -tags integration -timeout 120s -v ./internal/metadata/...
+
   fmt:
     desc: Format Go source code
     dir: "{{.SRC_DIR}}"
