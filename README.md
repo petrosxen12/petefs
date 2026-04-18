@@ -80,6 +80,7 @@ Useful commands:
 ```bash
 task build
 task test
+task test:integration   # postgres integration tests (requires Docker)
 task check
 task observability:start
 task observability:stop

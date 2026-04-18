@@ -23,6 +23,7 @@ task clean:all          # Remove build artifacts and task cache
 
 task test               # Run all tests
 task test:coverage      # Generate coverage report
+task test:integration   # Run postgres integration tests (requires Docker)
 task fmt                # Format code
 task vet                # Run go vet
 task lint               # Run golangci-lint
