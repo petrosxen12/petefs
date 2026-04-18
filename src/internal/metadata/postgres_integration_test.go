@@ -408,3 +408,100 @@ func TestUpdateFileAfterWrite_MissingInode(t *testing.T) {
 		t.Fatalf("UpdateFileAfterWrite() on missing inode = %v, want ErrMetadataNotFound", err)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// LoadTree
+// ---------------------------------------------------------------------------
+
+func TestLoadTree_RoundTrip(t *testing.T) {
+	truncateTables(t)
+	t.Cleanup(func() { truncateTables(t) })
+
+	ctx := context.Background()
+	if err := testStore.Init(ctx); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+
+	// Build tree: root (id=1) → subdir → hello.txt
+	subdirID, err := testStore.AllocateInodeID(ctx)
+	if err != nil {
+		t.Fatalf("AllocateInodeID for subdir: %v", err)
+	}
+	fileID, err := testStore.AllocateInodeID(ctx)
+	if err != nil {
+		t.Fatalf("AllocateInodeID for file: %v", err)
+	}
+
+	now := time.Now()
+	if err := testStore.CreateDir(ctx, 1, "subdir", 0o755, subdirID, now); err != nil {
+		t.Fatalf("CreateDir() error = %v", err)
+	}
+	if err := testStore.CreateFile(ctx, subdirID, "hello.txt", 0o644, fileID, now, "disk", "blob-hello"); err != nil {
+		t.Fatalf("CreateFile() error = %v", err)
+	}
+
+	rootID, nodes, err := testStore.LoadTree(ctx)
+	if err != nil {
+		t.Fatalf("LoadTree() error = %v", err)
+	}
+	if rootID != 1 {
+		t.Fatalf("rootID = %d, want 1", rootID)
+	}
+
+	// Index returned nodes by InodeID for easy lookup.
+	byID := make(map[uint64]RawNode, len(nodes))
+	for _, n := range nodes {
+		byID[n.InodeID] = n
+	}
+
+	// Root node.
+	root, ok := byID[1]
+	if !ok {
+		t.Fatal("root node (id=1) missing from LoadTree result")
+	}
+	if !root.IsDir {
+		t.Fatal("root should be IsDir=true")
+	}
+	if root.Name != "/" {
+		t.Fatalf("root.Name = %q, want /", root.Name)
+	}
+	if root.ParentID != 0 {
+		t.Fatalf("root.ParentID = %d, want 0", root.ParentID)
+	}
+
+	// Subdir node.
+	sub, ok := byID[subdirID]
+	if !ok {
+		t.Fatalf("subdir node (id=%d) missing from LoadTree result", subdirID)
+	}
+	if !sub.IsDir {
+		t.Fatal("subdir should be IsDir=true")
+	}
+	if sub.Name != "subdir" {
+		t.Fatalf("sub.Name = %q, want subdir", sub.Name)
+	}
+	if sub.ParentID != 1 {
+		t.Fatalf("sub.ParentID = %d, want 1", sub.ParentID)
+	}
+
+	// File node.
+	file, ok := byID[fileID]
+	if !ok {
+		t.Fatalf("file node (id=%d) missing from LoadTree result", fileID)
+	}
+	if file.IsDir {
+		t.Fatal("file should be IsDir=false")
+	}
+	if file.Name != "hello.txt" {
+		t.Fatalf("file.Name = %q, want hello.txt", file.Name)
+	}
+	if file.ParentID != subdirID {
+		t.Fatalf("file.ParentID = %d, want %d", file.ParentID, subdirID)
+	}
+	if file.StorageBackend != "disk" {
+		t.Fatalf("file.StorageBackend = %q, want disk", file.StorageBackend)
+	}
+	if file.StorageKey != "blob-hello" {
+		t.Fatalf("file.StorageKey = %q, want blob-hello", file.StorageKey)
+	}
+}
