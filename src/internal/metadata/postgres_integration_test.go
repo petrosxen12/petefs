@@ -39,12 +39,6 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		log.Fatalf("start postgres container: %v", err)
 	}
-	defer func() {
-		if err := pgContainer.Terminate(ctx); err != nil {
-			log.Printf("terminate postgres container: %v", err)
-		}
-	}()
-
 	dsn, err := pgContainer.ConnectionString(ctx, "sslmode=disable")
 	if err != nil {
 		log.Fatalf("get connection string: %v", err)
@@ -62,21 +56,28 @@ func TestMain(m *testing.M) {
 		log.Fatalf("bootstrap schema: %v", err)
 	}
 
-	os.Exit(m.Run())
+	code := m.Run()
+	if err := pgContainer.Terminate(ctx); err != nil {
+		log.Printf("terminate postgres container: %v", err)
+	}
+	os.Exit(code)
 }
 
 // truncateTables empties all data tables and resets the inode sequence.
 // Call it at the very start of each test (not in t.Cleanup — see each test).
 func truncateTables(t *testing.T) {
 	t.Helper()
-	_, err := testDB.ExecContext(context.Background(), `
-		DELETE FROM dir_entries;
-		DELETE FROM inodes;
-		DELETE FROM fs_meta;
-		ALTER SEQUENCE IF EXISTS inode_id_seq RESTART WITH 1000;
-	`)
-	if err != nil {
-		t.Fatalf("truncate tables: %v", err)
+	ctx := context.Background()
+	stmts := []string{
+		`DELETE FROM dir_entries`,
+		`DELETE FROM inodes`,
+		`DELETE FROM fs_meta`,
+		`ALTER SEQUENCE IF EXISTS inode_id_seq RESTART WITH 1000`,
+	}
+	for _, s := range stmts {
+		if _, err := testDB.ExecContext(ctx, s); err != nil {
+			t.Fatalf("truncate tables (%q): %v", s, err)
+		}
 	}
 }
 
