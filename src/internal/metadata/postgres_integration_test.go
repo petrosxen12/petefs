@@ -167,3 +167,40 @@ func TestInit_FormatVersionMismatch(t *testing.T) {
 		t.Fatalf("Init() with wrong version = %v, want ErrMetadataFormatUnsupported", err)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// AllocateInodeID
+// ---------------------------------------------------------------------------
+
+func TestAllocateInodeID_Monotonic(t *testing.T) {
+	truncateTables(t)
+	t.Cleanup(func() { truncateTables(t) })
+
+	ctx := context.Background()
+	if err := testStore.Init(ctx); err != nil {
+		t.Fatalf("Init() error = %v", err)
+	}
+
+	id1, err := testStore.AllocateInodeID(ctx)
+	if err != nil {
+		t.Fatalf("AllocateInodeID() #1 error = %v", err)
+	}
+	id2, err := testStore.AllocateInodeID(ctx)
+	if err != nil {
+		t.Fatalf("AllocateInodeID() #2 error = %v", err)
+	}
+	id3, err := testStore.AllocateInodeID(ctx)
+	if err != nil {
+		t.Fatalf("AllocateInodeID() #3 error = %v", err)
+	}
+
+	if id1 < 1000 {
+		t.Fatalf("first allocated ID = %d, want >= 1000 (sequence starts at 1000)", id1)
+	}
+	if id2 <= id1 {
+		t.Fatalf("id2 (%d) not strictly greater than id1 (%d)", id2, id1)
+	}
+	if id3 <= id2 {
+		t.Fatalf("id3 (%d) not strictly greater than id2 (%d)", id3, id2)
+	}
+}
