@@ -8,6 +8,16 @@ PeteFS is a toy FUSE filesystem in Go with:
 - metadata backend abstraction with `memory` and `postgres` modes
 - OpenTelemetry tracing + Prometheus metrics + Grafana dashboard
 
+## Interactive Course
+
+An interactive, browser-based course walking through how PeteFS works — from FUSE architecture to thread safety, persistence, and observability:
+
+```bash
+open petefs-systems-course/index.html
+```
+
+Five modules: FUSE architecture · the Node data structure · RWMutex concurrency · dual-layer persistence with Postgres schema and animated tree restoration · the observability stack.
+
 ## Quick Start
 
 Requirements:
