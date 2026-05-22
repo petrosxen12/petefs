@@ -146,6 +146,18 @@ tasks:
       - task: build
       - task: run
 
+  release:build:
+    desc: Build release binaries for linux/amd64 and linux/arm64 into dist/
+    dir: "{{.SRC_DIR}}"
+    cmds:
+      - mkdir -p ../dist
+      - |
+        for ARCH in amd64 arm64; do
+          GOOS=linux GOARCH=$ARCH go build \
+            -ldflags '{{.LDFLAGS}}' \
+            -o ../dist/petefs-{{.VERSION}}-linux-$ARCH .
+        done
+
   watch:
     desc: Watch for changes and rebuild (requires watchexec)
     cmds:

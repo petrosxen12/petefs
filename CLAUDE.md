@@ -30,6 +30,7 @@ task lint               # Run golangci-lint
 task check              # Run fmt + vet + test together
 task deps               # Download and verify dependencies
 task tidy               # Tidy go.mod/go.sum
+task release:build      # Cross-compile linux/amd64 and linux/arm64 binaries into dist/
 ```
 
 ### Observability Stack
@@ -58,6 +59,39 @@ Runtime configuration is loaded via Viper. CLI flags take precedence over enviro
 | `PETEFS_DATA_DIR` | `./.petefs-data` | Directory for disk-backed persisted file blobs |
 | `PETEFS_METADATA_BACKEND` | memory | Metadata backend (`memory` or `postgres`) |
 | `PETEFS_PG_DSN` | — | PostgreSQL DSN used when `PETEFS_METADATA_BACKEND=postgres` |
+
+## Releases & Versioning
+
+### Conventional Commits
+
+All commits must follow [Conventional Commits](https://www.conventionalcommits.org/). This drives automatic changelog generation and version bumping via release-please.
+
+Common prefixes:
+- `feat:` — new feature (bumps minor version)
+- `fix:` — bug fix (bumps patch version)
+- `chore:` / `docs:` / `refactor:` / `test:` — no version bump
+- `feat!:` or any type with `BREAKING CHANGE:` footer — bumps major version
+
+### Release Flow (release-please)
+
+1. Merge conventional-commit PRs into `master` — release-please opens/updates a Release PR that bumps `CHANGELOG.md` and `.release-please-manifest.json`.
+2. Merge the Release PR — release-please creates a GitHub Release and git tag (e.g. `v0.2.0`).
+3. The `release-build` workflow fires on the published release and uploads `linux/amd64` and `linux/arm64` `.tar.gz` binaries plus a `checksums.txt` to the GitHub Release.
+
+### Schema Versioning
+
+The Postgres metadata schema version is tracked by:
+
+- `metadata.MetadataFormatVersion` constant in `src/internal/metadata/metadata.go`
+- `fs_meta.storage_format_version` column validated on every startup
+- SQL migration files in `migrations/` (e.g. `migrations/0001_init.sql`)
+
+When changing the schema:
+1. Increment `MetadataFormatVersion`.
+2. Add a new numbered SQL file: `migrations/NNNN_<short_name>.sql`.
+3. Call out the schema version change and rollback safety in the release PR description.
+
+The binary's `--version` output includes the supported schema version (`schema: vN`).
 
 ## Architecture
 

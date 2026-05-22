@@ -18,6 +18,10 @@ const (
 	MetadataBackendPostgres MetadataBackend = "postgres"
 )
 
+// MetadataFormatVersion is the schema version this binary supports.
+// It must match fs_meta.storage_format_version in an existing Postgres database.
+const MetadataFormatVersion = 1
+
 var (
 	ErrMetadataUnsupportedBackend = errors.New("unsupported metadata backend")
 	ErrMetadataUnimplemented      = errors.New("metadata backend not implemented")

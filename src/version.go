@@ -1,6 +1,10 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+
+	"src/src/internal/metadata"
+)
 
 // Build-time variables injected via ldflags:
 //
@@ -13,5 +17,5 @@ var (
 
 // VersionString returns a formatted multi-line version string.
 func VersionString() string {
-	return fmt.Sprintf("petefs %s\ncommit: %s\nbuilt:  %s", version, commit, buildDate)
+	return fmt.Sprintf("petefs %s\ncommit: %s\nbuilt:  %s\nschema: v%d", version, commit, buildDate, metadata.MetadataFormatVersion)
 }
