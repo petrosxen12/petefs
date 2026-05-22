@@ -15,8 +15,6 @@ import (
 	"src/src/internal/observability"
 )
 
-const metadataFormatVersion = 1
-
 type PostgresMetadataStore struct {
 	db *sql.DB
 }
@@ -99,11 +97,11 @@ func (p *PostgresMetadataStore) Init(ctx context.Context) error {
 				return fmt.Errorf("insert root inode: %w", err)
 			}
 			if _, err := tx.ExecContext(ctx, `insert into fs_meta (id, storage_format_version, root_inode_id, created_at, updated_at) values (1, $1, 1, $2, $2)`,
-				metadataFormatVersion, now); err != nil {
+				MetadataFormatVersion, now); err != nil {
 				return fmt.Errorf("insert fs_meta: %w", err)
 			}
-		} else if version != metadataFormatVersion {
-			return fmt.Errorf("%w: stored=%d supported=%d", ErrMetadataFormatUnsupported, version, metadataFormatVersion)
+		} else if version != MetadataFormatVersion {
+			return fmt.Errorf("%w: stored=%d supported=%d", ErrMetadataFormatUnsupported, version, MetadataFormatVersion)
 		} else if rootID <= 0 {
 			return fmt.Errorf("invalid root inode id in fs_meta: %d", rootID)
 		}

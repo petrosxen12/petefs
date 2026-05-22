@@ -103,8 +103,8 @@ func TestInit_FreshDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read fs_meta: %v", err)
 	}
-	if storedVersion != metadataFormatVersion {
-		t.Fatalf("storage_format_version = %d, want %d", storedVersion, metadataFormatVersion)
+	if storedVersion != MetadataFormatVersion {
+		t.Fatalf("storage_format_version = %d, want %d", storedVersion, MetadataFormatVersion)
 	}
 	if rootID != 1 {
 		t.Fatalf("root_inode_id = %d, want 1", rootID)
