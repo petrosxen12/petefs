@@ -18,6 +18,8 @@ open petefs-systems-course/index.html
 
 Five modules: FUSE architecture · the Node data structure · RWMutex concurrency · dual-layer persistence with Postgres schema and animated tree restoration · the observability stack.
 
+The course is built from Zara Zhang's [codebase-to-course](https://github.com/zarazhangrui/codebase-to-course) template. The template's files are not covered by this repo's MIT license.
+
 ## Quick Start
 
 Requirements:
