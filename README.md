@@ -80,7 +80,7 @@ In postgres mode, PeteFS bootstraps metadata schema/tables and root inode if nee
 
 Current limitations:
 
-- Rename/delete/truncate metadata paths are not implemented yet.
+- Rename/delete metadata paths are not implemented yet.
 - Read path still serves from in-memory node content; content bytes are reloaded from disk during postgres startup restore.
 
 ## Development

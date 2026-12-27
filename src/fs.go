@@ -33,6 +33,7 @@ var _ fs.NodeStringLookuper = (*Node)(nil)
 var _ fs.NodeCreater = (*Node)(nil)
 var _ fs.NodeMkdirer = (*Node)(nil)
 var _ fs.NodeOpener = (*Node)(nil)
+var _ fs.NodeSetattrer = (*Node)(nil)
 
 var _ fs.HandleReader = (*FileHandle)(nil)
 var _ fs.HandleWriter = (*FileHandle)(nil)
