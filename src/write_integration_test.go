@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,5 +119,32 @@ func TestSetattrSizePersistsToDisk(t *testing.T) {
 		if got := string(data); got != want {
 			t.Fatalf("persisted content = %q, want %q", got, want)
 		}
+	}
+}
+
+// Captured at package init because other tests move the global counter.
+var initialInodeCounter = inodeCounter
+
+func TestNewFileDoesNotOverwriteSeededBlob(t *testing.T) {
+	observability.WriteTracer = noop.NewTracerProvider().Tracer("test")
+	t.Setenv("PETEFS_METADATA_BACKEND", "memory")
+	t.Setenv("PETEFS_DATA_DIR", t.TempDir())
+	atomic.StoreUint64(&inodeCounter, initialInodeCounter)
+
+	myFS, err := NewFS(context.Background())
+	if err != nil {
+		t.Fatalf("NewFS() error = %v", err)
+	}
+	if _, _, err := myFS.root.Create(context.Background(), &fuse.CreateRequest{Name: "new.txt", Mode: 0o644}, &fuse.CreateResponse{}); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	hello := myFS.root.Children["hello.txt"]
+	data, err := myFS.storage.Read(hello.ID)
+	if err != nil {
+		t.Fatalf("reading hello.txt blob failed: %v", err)
+	}
+	if got := string(data); got != string(hello.Content) {
+		t.Fatalf("hello.txt blob = %q, want %q", got, hello.Content)
 	}
 }
