@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.2.1](https://github.com/petrosxen12/petefs/compare/v0.2.0...v0.2.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* make the Grafana dashboard readable during short runs ([aa8add4](https://github.com/petrosxen12/petefs/commit/aa8add4e17de76ede3c51381e8e956ba619de907))
+* rename the Go module so go install works ([a24221a](https://github.com/petrosxen12/petefs/commit/a24221a014ceff6678e8ff4a24e2af3163850360))
+* stop ls crashing the filesystem, and three smaller bugs ([a672056](https://github.com/petrosxen12/petefs/commit/a67205645845a3356b13bee251221e1b14046719))
+* stop new files reusing seeded inode numbers ([1bfe8ad](https://github.com/petrosxen12/petefs/commit/1bfe8ad70b20ba756c33577f58d8f530bf9487c9))
+* truncate files and stop inode collisions ([4618de4](https://github.com/petrosxen12/petefs/commit/4618de425b0b5246b8bff16437c4c038b2e8d81e))
+* truncate files instead of leaving old content behind ([5595d42](https://github.com/petrosxen12/petefs/commit/5595d4200a4892f3b1045e100dad52c907d8844b))
+* use microsecond buckets for storage latency ([4713b1b](https://github.com/petrosxen12/petefs/commit/4713b1b048e72907f9d63eebfc9c4cd2daf02e93))
+
+
+### Performance Improvements
+
+* persist only the bytes that changed ([cd515fb](https://github.com/petrosxen12/petefs/commit/cd515fb2250eda57b3dd267e9def4d6a0929b6bd))
+
 ## [0.2.0](https://github.com/petrosxen12/petefs/compare/v0.1.0...v0.2.0) (2026-05-22)
 
 
