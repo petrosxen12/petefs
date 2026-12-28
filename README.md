@@ -6,6 +6,8 @@ XTX Markets [wrote their own filesystem](https://www.xtxmarkets.com/tech/2025-te
 
 It works as a normal folder, sorts files into directories by extension, and reports what it's doing to Prometheus and Grafana. It's for learning, so please don't keep anything important in it.
 
+I built PeteFS with Claude Code, and kept reviewing it with newer models along the way. They spotted bugs I didn't know existed. One of the biggest was in how it saved files.
+
 ## The problem: every small write saved the whole file
 
 Linux doesn't hand a big file to PeteFS in one go. It sends pieces of up to 128 KB. My first version saved the **entire file** again each time a piece arrived, so every save was bigger than the last:
