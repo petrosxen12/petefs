@@ -4,15 +4,15 @@ on:
   push:
     branches: [master]
     paths:
-      - 'src/internal/metadata/**'
-      - 'src/internal/storage/**'
+      - 'internal/metadata/**'
+      - 'internal/storage/**'
       - 'go.mod'
       - 'go.sum'
   pull_request:
     branches: [master]
     paths:
-      - 'src/internal/metadata/**'
-      - 'src/internal/storage/**'
+      - 'internal/metadata/**'
+      - 'internal/storage/**'
       - 'go.mod'
       - 'go.sum'
 
@@ -32,5 +32,4 @@ jobs:
         run: go mod download
 
       - name: Run integration tests
-        working-directory: src
         run: go test -tags integration -timeout 120s -v ./internal/metadata/...

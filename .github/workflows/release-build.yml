@@ -30,11 +30,10 @@ jobs:
           COMMIT=$(git rev-parse --short HEAD)
           BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           LDFLAGS="-X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}"
-          cd src
           for ARCH in amd64 arm64; do
             GOOS=linux GOARCH=${ARCH} go build \
               -ldflags "${LDFLAGS}" \
-              -o "../dist/petefs-${VERSION}-linux-${ARCH}" .
+              -o "dist/petefs-${VERSION}-linux-${ARCH}" ./cmd/petefs
           done
 
       - name: Create archives and checksums

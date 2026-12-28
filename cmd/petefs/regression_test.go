@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"bazil.org/fuse"
-	"github.com/petrosxen12/petefs/src/internal/observability"
-	"github.com/petrosxen12/petefs/src/internal/storage"
+	"github.com/petrosxen12/petefs/internal/observability"
+	"github.com/petrosxen12/petefs/internal/storage"
 	"go.opentelemetry.io/otel/trace/noop"
 )
 

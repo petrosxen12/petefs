@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/petrosxen12/petefs/src/internal/metadata"
+	"github.com/petrosxen12/petefs/internal/metadata"
 )
 
 func TestWireNodeTree_ValidTree(t *testing.T) {

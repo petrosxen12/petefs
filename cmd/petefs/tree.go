@@ -5,7 +5,7 @@ import (
 	"os"
 	"sync/atomic"
 
-	"github.com/petrosxen12/petefs/src/internal/metadata"
+	"github.com/petrosxen12/petefs/internal/metadata"
 )
 
 // buildNodeTree constructs the in-memory filesystem tree from the flat []RawNode

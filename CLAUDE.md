@@ -82,7 +82,7 @@ Common prefixes:
 
 The Postgres metadata schema version is tracked by:
 
-- `metadata.MetadataFormatVersion` constant in `src/internal/metadata/metadata.go`
+- `metadata.MetadataFormatVersion` constant in `internal/metadata/metadata.go`
 - `fs_meta.storage_format_version` column validated on every startup
 - SQL migration files in `migrations/` (e.g. `migrations/0001_init.sql`)
 
@@ -95,9 +95,9 @@ The binary's `--version` output includes the supported schema version (`schema: 
 
 ## Architecture
 
-Source lives in `src/`. The FUSE core and CLI stay flat in `src/` as `package main`; infrastructure concerns are extracted into `src/internal/` packages.
+The FUSE core and CLI stay flat in `cmd/petefs/` as `package main`; infrastructure concerns live in `internal/` packages.
 
-### `src/` — FUSE core and CLI
+### `cmd/petefs/` — FUSE core and CLI
 
 - **main.go** — Entry point; calls `Execute()` from `cmd.go`. Builds the in-memory node tree via `buildNodeTree` on postgres startup.
 - **cmd.go** — Cobra root command: parses CLI flags, initializes logging/tracing/metrics via `observability.Init*()`, and calls `mountAndServeFS()`.
@@ -108,7 +108,7 @@ Source lives in `src/`. The FUSE core and CLI stay flat in `src/` as `package ma
 - **read.go** — FUSE read interfaces: `Attr`, `Open`, `Lookup`, `ReadDirAll`, `Read`. Each operation is wrapped in an OTEL span and records metrics.
 - **write.go** — FUSE write interfaces: `Create`, `Mkdir`, `Write`, `Setattr` (size only). In postgres metadata mode, these persist metadata changes via `MetadataStore`.
 
-### `src/internal/` — infrastructure packages
+### `internal/` — infrastructure packages
 
 - **observability/** — Exported loggers (`FsLogger`, `ReadLogger`, `WriteLogger`), tracers, and metric vars. `InitLogger()`, `InitTracing()`, `InitMetrics()` are called from `cmd.go` at startup.
 - **storage/** — `Storage` interface and `DiskStorage` backend: stores one content blob per inode on local disk. Exports `BlobKeyForInode`, `BackendDisk`.
