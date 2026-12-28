@@ -3,7 +3,7 @@ package main
 import (
 	"fmt"
 
-	"github.com/petrosxen12/petefs/src/internal/metadata"
+	"github.com/petrosxen12/petefs/internal/metadata"
 )
 
 // Build-time variables injected via ldflags:

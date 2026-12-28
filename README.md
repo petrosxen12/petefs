@@ -88,10 +88,10 @@ bench/run.sh 3 "$HOME/petefs-bench" before=build/petefs-before after=build/petef
 
 ## How it's built
 
-- **`src/`** answers FUSE requests. Each file and directory is a node with its own read/write lock.
-- **`src/internal/storage`** saves file contents, one file on disk per inode.
-- **`src/internal/metadata`** keeps the file tree, in memory or in Postgres.
-- **`src/internal/observability`** has the logs, metrics and traces.
+- **`cmd/petefs/`** answers FUSE requests. Each file and directory is a node with its own read/write lock.
+- **`internal/storage`** saves file contents, one file on disk per inode.
+- **`internal/metadata`** keeps the file tree, in memory or in Postgres.
+- **`internal/observability`** has the logs, metrics and traces.
 
 `petefs --help` lists the options. They can also be set as [environment variables](CLAUDE.md#environment-variables).
 

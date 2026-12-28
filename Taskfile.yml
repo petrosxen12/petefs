@@ -3,7 +3,7 @@ version: "3"
 vars:
   BINARY_NAME: petefs
   BUILD_DIR: build
-  SRC_DIR: src
+  MAIN_PKG: ./cmd/petefs
   MOUNT_POINT: /tmp/petefs_mount
   VERSION: '{{default "dev" .VERSION}}'
   COMMIT:
@@ -23,37 +23,34 @@ tasks:
 
   deps:
     desc: Download and verify dependencies
-    dir: "{{.SRC_DIR}}"
     cmds:
       - go mod download
       - go mod verify
 
   tidy:
     desc: Tidy up go.mod and go.sum
-    dir: "{{.SRC_DIR}}"
     cmds:
       - go mod tidy
 
   build:
     desc: Build the filesystem binary
     deps: [check]
-    dir: "{{.SRC_DIR}}"
     sources:
-      - "*.go"
+      - "cmd/**/*.go"
+      - "internal/**/*.go"
       - go.mod
       - go.sum
     generates:
-      - "../{{.BUILD_DIR}}/{{.BINARY_NAME}}"
+      - "{{.BUILD_DIR}}/{{.BINARY_NAME}}"
     cmds:
-      - mkdir -p ../{{.BUILD_DIR}}
-      - go build -ldflags '{{.LDFLAGS}}' -o ../{{.BUILD_DIR}}/{{.BINARY_NAME}} .
+      - mkdir -p {{.BUILD_DIR}}
+      - go build -ldflags '{{.LDFLAGS}}' -o {{.BUILD_DIR}}/{{.BINARY_NAME}} {{.MAIN_PKG}}
 
   build:debug:
     desc: Build the filesystem binary with debug symbols
-    dir: "{{.SRC_DIR}}"
     cmds:
-      - mkdir -p ../{{.BUILD_DIR}}
-      - go build -gcflags="all=-N -l" -o ../{{.BUILD_DIR}}/{{.BINARY_NAME}}-debug .
+      - mkdir -p {{.BUILD_DIR}}
+      - go build -gcflags="all=-N -l" -o {{.BUILD_DIR}}/{{.BINARY_NAME}}-debug {{.MAIN_PKG}}
 
   run:
     desc: Build and run the filesystem (requires mount point as argument)
@@ -84,45 +81,38 @@ tasks:
   clean:all:
     desc: Clean build artifacts and dependencies
     deps: [clean]
-    dir: "{{.SRC_DIR}}"
     cmds:
       - go clean -cache -modcache -testcache
 
   test:
     desc: Run tests
-    dir: "{{.SRC_DIR}}"
     cmds:
       - go test -v ./...
 
   test:coverage:
     desc: Run tests with coverage report
-    dir: "{{.SRC_DIR}}"
     cmds:
-      - go test -v -coverprofile=../{{.BUILD_DIR}}/coverage.out ./...
-      - go tool cover -html=../{{.BUILD_DIR}}/coverage.out -o ../{{.BUILD_DIR}}/coverage.html
+      - go test -v -coverprofile={{.BUILD_DIR}}/coverage.out ./...
+      - go tool cover -html={{.BUILD_DIR}}/coverage.out -o {{.BUILD_DIR}}/coverage.html
       - echo "Coverage report generated at {{.BUILD_DIR}}/coverage.html"
 
   test:integration:
     desc: Run integration tests against a real Postgres container (requires Docker)
-    dir: "{{.SRC_DIR}}"
     cmds:
       - go test -tags integration -timeout 120s -v ./internal/metadata/...
 
   fmt:
     desc: Format Go source code
-    dir: "{{.SRC_DIR}}"
     cmds:
       - go fmt ./...
 
   vet:
     desc: Run go vet for static analysis
-    dir: "{{.SRC_DIR}}"
     cmds:
       - go vet ./...
 
   lint:
     desc: Run golangci-lint (requires golangci-lint installed)
-    dir: "{{.SRC_DIR}}"
     cmds:
       - golangci-lint run ./...
 
@@ -135,9 +125,8 @@ tasks:
 
   install:
     desc: Install the binary to $GOPATH/bin
-    dir: "{{.SRC_DIR}}"
     cmds:
-      - go install .
+      - go install {{.MAIN_PKG}}
 
   dev:
     desc: Development cycle - unmount, build, and run
@@ -148,20 +137,19 @@ tasks:
 
   release:build:
     desc: Build release binaries for linux/amd64 and linux/arm64 into dist/
-    dir: "{{.SRC_DIR}}"
     cmds:
-      - mkdir -p ../dist
+      - mkdir -p dist
       - |
         for ARCH in amd64 arm64; do
           GOOS=linux GOARCH=$ARCH go build \
             -ldflags '{{.LDFLAGS}}' \
-            -o ../dist/petefs-{{.VERSION}}-linux-$ARCH .
+            -o dist/petefs-{{.VERSION}}-linux-$ARCH {{.MAIN_PKG}}
         done
 
   watch:
     desc: Watch for changes and rebuild (requires watchexec)
     cmds:
-      - watchexec -e go -w {{.SRC_DIR}} -- task build
+      - watchexec -e go -w cmd -w internal -- task build
 
   jaeger:start:
     desc: Start Jaeger for distributed tracing (UI at http://localhost:16686)
