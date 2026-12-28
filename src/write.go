@@ -368,3 +368,49 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 
 	return nil
 }
+
+// Setattr implements fs.NodeSetattrer - truncates or zero-extends the file.
+// Only size changes are supported; other attributes are ignored.
+func (n *Node) Setattr(ctx context.Context, req *fuse.SetattrRequest, resp *fuse.SetattrResponse) error {
+	if !req.Valid.Size() {
+		return nil
+	}
+
+	ctx, span := observability.WriteTracer.Start(ctx, "Setattr")
+	defer span.End()
+
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	newContent := make([]byte, req.Size)
+	copy(newContent, n.Content)
+	n.Content = newContent
+	n.Size = req.Size
+	n.ModTime = time.Now()
+
+	if n.fs != nil && n.fs.storage != nil {
+		if err := n.fs.storage.Write(n.ID, n.Content); err != nil {
+			span.SetStatus(codes.Error, "failed to persist truncate")
+			observability.WriteLogger.Error().
+				Err(err).
+				Str("file", n.Name).
+				Uint64("inode", n.ID).
+				Msg("Truncate failed: persistence error")
+			return fuse.Errno(syscall.EIO)
+		}
+	}
+	if n.fs != nil && n.fs.usesPostgresMetadata() {
+		if err := n.fs.metadata.UpdateFileAfterWrite(ctx, n.ID, n.Size, n.ModTime); err != nil {
+			span.SetStatus(codes.Error, "failed to persist truncate metadata")
+			observability.WriteLogger.Error().
+				Err(err).
+				Str("file", n.Name).
+				Uint64("inode", n.ID).
+				Msg("Truncate failed: metadata persistence error (blob may be newer than metadata)")
+			return fuseErrFromMetadataErr(err)
+		}
+	}
+
+	span.SetStatus(codes.Ok, "Truncate successful")
+	return nil
+}

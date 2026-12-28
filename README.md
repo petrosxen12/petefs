@@ -18,6 +18,8 @@ open petefs-systems-course/index.html
 
 Five modules: FUSE architecture · the Node data structure · RWMutex concurrency · dual-layer persistence with Postgres schema and animated tree restoration · the observability stack.
 
+The course is built from Zara Zhang's [codebase-to-course](https://github.com/zarazhangrui/codebase-to-course) template. The template's files are not covered by this repo's MIT license.
+
 ## Quick Start
 
 Requirements:
@@ -80,7 +82,7 @@ In postgres mode, PeteFS bootstraps metadata schema/tables and root inode if nee
 
 Current limitations:
 
-- Rename/delete/truncate metadata paths are not implemented yet.
+- Rename/delete metadata paths are not implemented yet.
 - Read path still serves from in-memory node content; content bytes are reloaded from disk during postgres startup restore.
 
 ## Development

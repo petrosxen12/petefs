@@ -18,8 +18,9 @@ import (
 	"src/src/internal/storage"
 )
 
-// Global counter for generating unique inode numbers
-var inodeCounter uint64 = 1
+// Global counter for generating unique inode numbers.
+// Starts at 3 because NewFS seeds inodes 1-3 in memory mode.
+var inodeCounter uint64 = 3
 
 // nextInode returns the next unique inode number
 func nextInode() uint64 {
@@ -33,6 +34,7 @@ var _ fs.NodeStringLookuper = (*Node)(nil)
 var _ fs.NodeCreater = (*Node)(nil)
 var _ fs.NodeMkdirer = (*Node)(nil)
 var _ fs.NodeOpener = (*Node)(nil)
+var _ fs.NodeSetattrer = (*Node)(nil)
 
 var _ fs.HandleReader = (*FileHandle)(nil)
 var _ fs.HandleWriter = (*FileHandle)(nil)
