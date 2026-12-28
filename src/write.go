@@ -8,15 +8,18 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
+	"github.com/petrosxen12/petefs/src/internal/observability"
+	"github.com/petrosxen12/petefs/src/internal/storage"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"src/src/internal/observability"
-	"src/src/internal/storage"
 )
 
 // ============================================================================
 // Write Operations
 // ============================================================================
+
+// maxFileSize caps files because content lives in memory.
+const maxFileSize = 1 << 30
 
 // Create implements fs.NodeCreater - creates a new file in this directory.
 // This is called when a new file is created (e.g., touch, echo >, etc.).
@@ -100,6 +103,10 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 			Msg("Create failed: extension name exists but is not a directory")
 		return nil, nil, fuse.Errno(syscall.ENOTDIR)
 	}
+
+	// extDir is a different node, so it needs its own lock (parent before child).
+	extDir.mu.Lock()
+	defer extDir.mu.Unlock()
 
 	// Check if file already exists in extension directory
 	if _, exists := extDir.Children[req.Name]; exists {
@@ -300,6 +307,10 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 	// Calculate the end position after write
 	end := req.Offset + int64(len(req.Data))
 
+	if end > maxFileSize {
+		return fuse.Errno(syscall.EFBIG)
+	}
+
 	// Expand file content if necessary
 	if end > int64(len(fh.node.Content)) {
 		observability.WriteLogger.Debug().
@@ -307,9 +318,8 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 			Int("old_size", oldSize).
 			Int64("new_size", end).
 			Msg("Expanding file")
-		newContent := make([]byte, end)
-		copy(newContent, fh.node.Content)
-		fh.node.Content = newContent
+		// append over-allocates, so sequential writes do not copy the file each time.
+		fh.node.Content = append(fh.node.Content, make([]byte, end-int64(oldSize))...)
 	}
 
 	// Write data at the specified offset
@@ -323,7 +333,7 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 	resp.Size = len(req.Data)
 
 	if fh.node.fs != nil && fh.node.fs.storage != nil {
-		if err := fh.node.fs.storage.Write(fh.node.ID, fh.node.Content); err != nil {
+		if err := fh.node.fs.storage.WriteAt(fh.node.ID, req.Data, req.Offset); err != nil {
 			span.SetStatus(codes.Error, "failed to persist write")
 			observability.WriteLogger.Error().
 				Err(err).
@@ -382,6 +392,9 @@ func (n *Node) Setattr(ctx context.Context, req *fuse.SetattrRequest, resp *fuse
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
+	if req.Size > maxFileSize {
+		return fuse.Errno(syscall.EFBIG)
+	}
 	newContent := make([]byte, req.Size)
 	copy(newContent, n.Content)
 	n.Content = newContent

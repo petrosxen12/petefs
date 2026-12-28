@@ -42,6 +42,12 @@ var (
 	MetadataLatencyHist   metric.Float64Histogram
 )
 
+// Backend calls take microseconds to milliseconds. The SDK's default buckets
+// start at 5, which in seconds puts every sample in the first bucket.
+var latencyBuckets = metric.WithExplicitBucketBoundaries(
+	5e-6, 10e-6, 25e-6, 50e-6, 100e-6, 250e-6, 500e-6,
+	1e-3, 2.5e-3, 5e-3, 10e-3, 25e-3, 50e-3, 100e-3, 250e-3, 500e-3, 1, 2.5)
+
 func InitTracing(ctx context.Context, version string) (func(context.Context) error, error) {
 	viper.AutomaticEnv()
 	viper.SetDefault("PETEFS_TRACING", true)
@@ -193,7 +199,7 @@ func InitMetrics(ctx context.Context, version string) (func(context.Context) err
 	}
 	if StorageLatencyHist, err = meter.Float64Histogram("petefs.storage.latency",
 		metric.WithDescription("Storage backend operation latency"),
-		metric.WithUnit("s")); err != nil {
+		metric.WithUnit("s"), latencyBuckets); err != nil {
 		return nil, err
 	}
 	if MetadataOpsCounter, err = meter.Int64Counter("petefs.metadata.operations",
@@ -208,7 +214,7 @@ func InitMetrics(ctx context.Context, version string) (func(context.Context) err
 	}
 	if MetadataLatencyHist, err = meter.Float64Histogram("petefs.metadata.latency",
 		metric.WithDescription("Metadata backend operation latency"),
-		metric.WithUnit("s")); err != nil {
+		metric.WithUnit("s"), latencyBuckets); err != nil {
 		return nil, err
 	}
 

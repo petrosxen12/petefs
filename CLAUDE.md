@@ -106,7 +106,7 @@ Source lives in `src/`. The FUSE core and CLI stay flat in `src/` as `package ma
 - **fs.go** — Core data structures: `Node` (unified inode for files and directories with `sync.RWMutex`), `FileHandle`, `FS` (root container), and helper logic for metadata-mode behavior.
 - **tree.go** — Tree assembly from persisted state: `buildNodeTree`, `wireNodeTree`, `syncInodeCounter`. Called at startup in postgres mode to reconstruct the in-memory node tree from `[]metadata.RawNode`.
 - **read.go** — FUSE read interfaces: `Attr`, `Open`, `Lookup`, `ReadDirAll`, `Read`. Each operation is wrapped in an OTEL span and records metrics.
-- **write.go** — FUSE write interfaces: `Create`, `Mkdir`, `Write`. In postgres metadata mode, these persist metadata changes via `MetadataStore`.
+- **write.go** — FUSE write interfaces: `Create`, `Mkdir`, `Write`, `Setattr` (size only). In postgres metadata mode, these persist metadata changes via `MetadataStore`.
 
 ### `src/internal/` — infrastructure packages
 
@@ -117,10 +117,10 @@ Source lives in `src/`. The FUSE core and CLI stay flat in `src/` as `package ma
 ### Key Patterns
 
 - **FUSE interfaces**: `Node` implements `fs.Node`, `fs.HandleReadDirAller`, `fs.NodeStringLookuper`, `fs.NodeCreater`, `fs.NodeMkdirer`, `fs.NodeOpener`, `fs.HandleReader`, `fs.HandleWriter` from `bazil.org/fuse/fs`.
-- **Thread safety**: `sync.RWMutex` on every node — `RLock` for reads, `Lock` for writes.
+- **Thread safety**: `sync.RWMutex` on every node — `RLock` for reads, `Lock` for writes. Lock a parent before its child, and lock a node before touching its `Children`.
 - **Error handling**: FUSE errors via `fuse.Errno(syscall.ENOENT)` etc.
 - **Observability**: Filesystem operations create OTEL spans and Prometheus metrics; storage and metadata backends emit their own counters/errors/latency metrics.
-- **Persistence behavior**: Reads serve from in-memory `Node.Content`; writes persist blob bytes to `Storage`. In postgres mode, metadata is persisted in PostgreSQL and restored on startup.
+- **Persistence behavior**: Reads serve from in-memory `Node.Content`; each write persists only the changed bytes with `Storage.WriteAt`, in place and without `fsync`; truncate rewrites the whole blob. In postgres mode, metadata is persisted in PostgreSQL and restored on startup.
 
 ### Monitoring
 
@@ -128,5 +128,5 @@ Source lives in `src/`. The FUSE core and CLI stay flat in `src/` as `package ma
 
 ## Current Limitations
 
-- Full metadata semantics are not complete yet (rename/delete/truncate flows are pending).
+- Full metadata semantics are not complete yet (rename, delete, links and `fsync` are not implemented).
 - Grafana `admin/admin` credentials in `docker-compose.yml` only apply on first startup; existing `grafana-data` volume may retain an older password.

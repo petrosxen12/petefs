@@ -13,9 +13,9 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
-	"src/src/internal/metadata"
-	"src/src/internal/observability"
-	"src/src/internal/storage"
+	"github.com/petrosxen12/petefs/src/internal/metadata"
+	"github.com/petrosxen12/petefs/src/internal/observability"
+	"github.com/petrosxen12/petefs/src/internal/storage"
 )
 
 // Global counter for generating unique inode numbers.
@@ -92,7 +92,7 @@ func (n *Node) IsFile() bool {
 // Files without extensions go to "other"
 func getExtension(filename string) string {
 	ext := filepath.Ext(filename)
-	if ext == "" {
+	if ext == "" || ext == "." {
 		return "other"
 	}
 	// Remove the leading dot from extension

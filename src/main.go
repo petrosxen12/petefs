@@ -10,10 +10,10 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
+	"github.com/petrosxen12/petefs/src/internal/metadata"
+	"github.com/petrosxen12/petefs/src/internal/observability"
+	"github.com/petrosxen12/petefs/src/internal/storage"
 	"github.com/spf13/viper"
-	"src/src/internal/metadata"
-	"src/src/internal/observability"
-	"src/src/internal/storage"
 )
 
 func NewFS(ctx context.Context) (*FS, error) {

@@ -1,4 +1,4 @@
-module src
+module github.com/petrosxen12/petefs
 
 go 1.25.4
 
