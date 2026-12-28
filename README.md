@@ -6,15 +6,32 @@ XTX Markets [wrote their own filesystem](https://www.xtxmarkets.com/tech/2025-te
 
 It works as a normal folder, sorts files into directories by extension, and reports what it's doing to Prometheus and Grafana. It's for learning, so please don't keep anything important in it.
 
-## Writing 50 MB used to write 10 GB
+## The problem: every small write saved the whole file
+
+PeteFS stores each file's contents on disk. When a program writes a big file, Linux doesn't hand it over in one go. It sends pieces of up to 128 KB, and PeteFS has to save each one.
+
+My first version took a shortcut: whenever a piece arrived, it saved the **entire file** again. You'd never notice with a small file. But a 50 MB file arrives in 400 pieces, and every save is bigger than the last:
+
+| Piece | File so far | Saved to disk |
+|---|---|---|
+| 1st | 128 KB | 128 KB |
+| 200th | 25 MB | 25 MB |
+| 400th | 50 MB | 50 MB |
+| **All 400 added up** | | **10 GB** |
+
+So storing 50 MB wrote 10 GB to the SSD, 200 times too much. This is called write amplification, and it gets worse as files grow.
+
+## The fix: save only the piece that changed
+
+Now PeteFS writes each piece straight to its place in the file on disk, and leaves the rest alone. Storing 50 MB writes 50 MB, and takes 0.2 seconds instead of 6.6.
+
+Here are both versions in Grafana, with a program adding 2.5 MB to a file every second. The old version runs first, and the lines drop when the fixed one takes over:
 
 ![Grafana dashboard: write amplification climbs past 900x on the old version, then drops to 1x when the fixed version starts](docs/images/write-amplification.gif)
 
-*The same load on the old version, then on the fixed one: a program appending 2.5 MB/s to a file. Replayed from recorded metrics, faster than real time.*
+*Replayed from recorded metrics, faster than real time.*
 
-Linux sends FUSE a big write in pieces of up to 128 KB. PeteFS saved the **whole file** again for every piece, so the longer the file got, the more each piece cost. My dashboard didn't show it, because I had no panel comparing what programs wrote with what reached the disk.
-
-Now each write saves only the bytes that changed:
+## Results
 
 | | Before | After | Without PeteFS |
 |---|---|---|---|
@@ -26,13 +43,14 @@ Now each write saves only the bytes that changed:
 
 Median of 3 runs on a laptop (i5-1334U, NVMe SSD, ext4, Linux 7.0, Go 1.27), with tracing off. Nothing is flushed with `fsync`, so the times include Linux's write cache. PeteFS reads from its copy in memory. The last column's read comes from the SSD.
 
-**What it cost.** Each save used to replace the whole file in one step, so a power cut left either the old version or the new one. Now it could leave a mix of the two. I haven't tested a real power cut. Killing PeteFS halfway through a write lost nothing that it had already accepted.
+**What the fix cost.** Saving the entire file had one advantage: it replaced the old copy in one step, so a power cut left either the old version or the new one. Now it could leave a mix of the two. I haven't tested a real power cut. Killing PeteFS halfway through a write lost nothing that it had already accepted.
 
 **What it didn't fix.** Reads and small files are no faster, and PeteFS is still about 13 times slower than writing straight to the SSD.
 
-## The dashboard was wrong too
+## Why my dashboard didn't show it
 
-Storage latency showed a median of 2.5 seconds, for operations that took about 2 milliseconds. The default histogram buckets start at 5 seconds, so every measurement fell into the first one and Grafana estimated a value inside it. The buckets now start at 5 microseconds.
+- **There was no graph for it.** I tracked what programs wrote and what reached the disk, but never compared the two. There's now a write amplification panel.
+- **Storage latency was wrong.** It showed a median of 2.5 seconds for operations that took about 2 milliseconds. The default histogram buckets start at 5 seconds, so every measurement fell into the first one and Grafana estimated a value inside it. The buckets now start at 5 microseconds.
 
 ## What doesn't work
 
