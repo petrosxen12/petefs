@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"bazil.org/fuse"
+	"github.com/petrosxen12/petefs/src/internal/observability"
+	"github.com/petrosxen12/petefs/src/internal/storage"
 	"go.opentelemetry.io/otel/trace/noop"
-	"src/src/internal/observability"
-	"src/src/internal/storage"
 )
 
 func newTestRoot(t *testing.T) *Node {

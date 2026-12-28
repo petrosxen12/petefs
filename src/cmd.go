@@ -3,9 +3,9 @@ package main
 import (
 	"os"
 
+	"github.com/petrosxen12/petefs/src/internal/observability"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"src/src/internal/observability"
 )
 
 var rootCmd = &cobra.Command{

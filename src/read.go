@@ -6,9 +6,9 @@ import (
 
 	"bazil.org/fuse"
 	"bazil.org/fuse/fs"
+	"github.com/petrosxen12/petefs/src/internal/observability"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"src/src/internal/observability"
 )
 
 // ============================================================================

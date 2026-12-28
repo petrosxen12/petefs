@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/petrosxen12/petefs/src/internal/observability"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	"src/src/internal/observability"
 )
 
 // Storage defines a persistence backend for file content.
