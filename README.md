@@ -24,7 +24,7 @@ Now each write saves only the bytes that changed:
 | Create 1,000 files of 4 KB | 2,015/s | 2,199/s | 53,987/s |
 | Read 50 MB | 135 MB/s | 136 MB/s | 3,777 MB/s |
 
-Median of 3 runs on a laptop (i5-1334U, NVMe SSD, ext4, Linux 7.0, Go 1.27), with tracing off. Nothing is flushed with `fsync`, so the times include Linux's write cache. PeteFS reads from its own memory. The last column's read comes from the SSD.
+Median of 3 runs on a laptop (i5-1334U, NVMe SSD, ext4, Linux 7.0, Go 1.27), with tracing off. Nothing is flushed with `fsync`, so the times include Linux's write cache. PeteFS reads from its copy in memory. The last column's read comes from the SSD.
 
 **What it cost.** Each save used to replace the whole file in one step, so a power cut left either the old version or the new one. Now it could leave a mix of the two. I haven't tested a real power cut. Killing PeteFS halfway through a write lost nothing that it had already accepted.
 
@@ -40,7 +40,7 @@ Storage latency showed a median of 2.5 seconds, for operations that took about 2
 - **`rm`, `mv` and links** fail with an I/O error. So do tools that need them, such as `git`, and editors that save by renaming.
 - **`fsync`** fails with an I/O error too.
 - **`foo.txt` is stored as `txt/foo.txt`.** The original path works for about a minute, then only the new one does.
-- **Whole files live in memory,** with a limit of 1 GiB each.
+- **Every file is also kept whole in memory.** Files are saved to disk, but all reads come from the copy in memory. Each file can be up to 1 GiB.
 - **`chmod`, `chown` and setting timestamps** appear to work but change nothing.
 
 ## Try it
