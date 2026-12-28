@@ -20,3 +20,6 @@ Thumbs.db
 
 # Git worktrees
 .worktrees/
+
+# Default PETEFS_DATA_DIR
+.petefs-data/

@@ -176,7 +176,7 @@ tasks:
   monitoring:start:
     desc: Start Grafana and Prometheus (Grafana UI at http://localhost:3000, Prometheus at http://localhost:9090)
     cmds:
-      - docker-compose up -d
+      - docker compose up -d
       - echo "Grafana is starting at http://localhost:3000 (admin/admin)"
       - echo "Prometheus is starting at http://localhost:9090"
       - echo "Make sure PeteFS is running with metrics enabled on port 2223"
@@ -184,7 +184,7 @@ tasks:
   monitoring:stop:
     desc: Stop Grafana and Prometheus
     cmds:
-      - docker-compose down
+      - docker compose down
 
   monitoring:restart:
     desc: Restart Grafana and Prometheus
@@ -195,12 +195,12 @@ tasks:
   monitoring:logs:
     desc: Show logs from Grafana and Prometheus
     cmds:
-      - docker-compose logs -f
+      - docker compose logs -f
 
   monitoring:clean:
     desc: Stop and remove all monitoring data (volumes)
     cmds:
-      - docker-compose down -v
+      - docker compose down -v
       - echo "All monitoring data has been removed"
 
   observability:start:
