@@ -8,49 +8,34 @@ It works as a normal folder, sorts files into directories by extension, and repo
 
 ## The problem: every small write saved the whole file
 
-PeteFS stores each file's contents on disk. When a program writes a big file, Linux doesn't hand it over in one go. It sends pieces of up to 128 KB, and PeteFS has to save each one.
+Linux doesn't hand a big file to PeteFS in one go. It sends pieces of up to 128 KB. My first version saved the **entire file** again each time a piece arrived, so every save was bigger than the last:
 
-My first version took a shortcut: whenever a piece arrived, it saved the **entire file** again. You'd never notice with a small file. But a 50 MB file arrives in 400 pieces, and every save is bigger than the last:
+| Piece of a 50 MB file | Saved to disk |
+|---|---|
+| 1st | 128 KB |
+| 200th | 25 MB |
+| 400th | 50 MB |
+| **All 400 added up** | **10 GB** |
 
-| Piece | File so far | Saved to disk |
-|---|---|---|
-| 1st | 128 KB | 128 KB |
-| 200th | 25 MB | 25 MB |
-| 400th | 50 MB | 50 MB |
-| **All 400 added up** | | **10 GB** |
-
-So storing 50 MB wrote 10 GB to the SSD, 200 times too much. This is called write amplification, and it gets worse as files grow.
+That's 200 times too much. It's called write amplification, and it gets worse as files grow.
 
 ## The fix: save only the piece that changed
 
-Now PeteFS writes each piece straight to its place in the file on disk, and leaves the rest alone. Storing 50 MB writes 50 MB, and takes 0.2 seconds instead of 6.6.
-
-Here are both versions in Grafana, with a program adding 2.5 MB to a file every second. The old version runs first, and the lines drop when the fixed one takes over:
+Each piece now goes straight to its place in the file on disk. Here are both versions under the same load. The old one runs first, and the lines drop when the fixed one takes over:
 
 ![Grafana dashboard: write amplification climbs past 900x on the old version, then drops to 1x when the fixed version starts](docs/images/write-amplification.gif)
-
-*Replayed from recorded metrics, faster than real time.*
-
-## Results
 
 | | Before | After | Without PeteFS |
 |---|---|---|---|
 | Write 50 MB | 6.6 s | 0.21 s | 0.016 s |
-| Written to the SSD for those 50 MB | 10,026 MB | 50 MB | 50 MB |
-| 4 KB random writes in a 10 MB file | 287/s | 11,432/s | 486,824/s |
-| Create 1,000 files of 4 KB | 2,015/s | 2,199/s | 53,987/s |
-| Read 50 MB | 135 MB/s | 136 MB/s | 3,777 MB/s |
+| Written to the SSD | 10,026 MB | 50 MB | 50 MB |
+| 4 KB random writes | 287/s | 11,432/s | 486,824/s |
 
-Median of 3 runs on a laptop (i5-1334U, NVMe SSD, ext4, Linux 7.0, Go 1.27), with tracing off. Nothing is flushed with `fsync`, so the times include Linux's write cache. PeteFS reads from its copy in memory. The last column's read comes from the SSD.
+*Median of 3 runs on a laptop (i5-1334U, NVMe SSD, ext4), without `fsync`, so times include Linux's write cache. The GIF replays recorded metrics, faster than real time.*
 
-**What the fix cost.** Saving the entire file had one advantage: it replaced the old copy in one step, so a power cut would normally leave either the old version or the new one. That was never guaranteed, because PeteFS doesn't call `fsync`. Now a power cut could also leave a mix of the two. I haven't tested a real power cut. Killing PeteFS halfway through a write lost nothing that it had already accepted.
-
-**What it didn't fix.** Reads and small files are no faster, and PeteFS is still about 13 times slower than writing straight to the SSD.
-
-## Why my dashboard didn't show it
-
-- **There was no graph for it.** I tracked what programs wrote and what reached the disk, but never compared the two. There's now a write amplification panel.
-- **Storage latency was wrong.** It showed a median of 2.5 seconds for operations that took about 2 milliseconds. The default histogram buckets start at 5 seconds, so every measurement fell into the first one and Grafana estimated a value inside it. The buckets now start at 5 microseconds.
+- **The trade-off:** a power cut could now leave a file half old and half new. Saving the whole file replaced it in one step, which made that less likely. I haven't tested a real power cut.
+- **Not fixed:** reads and small files are no faster, and PeteFS is still about 13 times slower than writing straight to the SSD.
+- **Why my dashboard missed it:** it never compared what programs wrote with what reached the disk. It also showed a latency of 2.5 seconds instead of 2 milliseconds, because the smallest histogram bucket was 5 seconds. Both are fixed.
 
 ## What doesn't work
 
