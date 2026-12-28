@@ -43,7 +43,7 @@ Here are both versions in Grafana, with a program adding 2.5 MB to a file every 
 
 Median of 3 runs on a laptop (i5-1334U, NVMe SSD, ext4, Linux 7.0, Go 1.27), with tracing off. Nothing is flushed with `fsync`, so the times include Linux's write cache. PeteFS reads from its copy in memory. The last column's read comes from the SSD.
 
-**What the fix cost.** Saving the entire file had one advantage: it replaced the old copy in one step, so a power cut left either the old version or the new one. Now it could leave a mix of the two. I haven't tested a real power cut. Killing PeteFS halfway through a write lost nothing that it had already accepted.
+**What the fix cost.** Saving the entire file had one advantage: it replaced the old copy in one step, so a power cut would normally leave either the old version or the new one. That was never guaranteed, because PeteFS doesn't call `fsync`. Now a power cut could also leave a mix of the two. I haven't tested a real power cut. Killing PeteFS halfway through a write lost nothing that it had already accepted.
 
 **What it didn't fix.** Reads and small files are no faster, and PeteFS is still about 13 times slower than writing straight to the SSD.
 
