@@ -318,9 +318,8 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 			Int("old_size", oldSize).
 			Int64("new_size", end).
 			Msg("Expanding file")
-		newContent := make([]byte, end)
-		copy(newContent, fh.node.Content)
-		fh.node.Content = newContent
+		// append over-allocates, so sequential writes do not copy the file each time.
+		fh.node.Content = append(fh.node.Content, make([]byte, end-int64(oldSize))...)
 	}
 
 	// Write data at the specified offset
@@ -334,7 +333,7 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 	resp.Size = len(req.Data)
 
 	if fh.node.fs != nil && fh.node.fs.storage != nil {
-		if err := fh.node.fs.storage.Write(fh.node.ID, fh.node.Content); err != nil {
+		if err := fh.node.fs.storage.WriteAt(fh.node.ID, req.Data, req.Offset); err != nil {
 			span.SetStatus(codes.Error, "failed to persist write")
 			observability.WriteLogger.Error().
 				Err(err).

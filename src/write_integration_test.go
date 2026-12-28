@@ -148,3 +148,46 @@ func TestNewFileDoesNotOverwriteSeededBlob(t *testing.T) {
 		t.Fatalf("hello.txt blob = %q, want %q", got, hello.Content)
 	}
 }
+
+func TestPartialWritesKeepBlobEqualToMemory(t *testing.T) {
+	observability.WriteTracer = noop.NewTracerProvider().Tracer("test")
+
+	st, err := storage.NewDiskStorage(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewDiskStorage() error = %v", err)
+	}
+	file := &Node{ID: 10, fs: &FS{storage: st}, Name: "note.txt", Mode: 0o644}
+	fh := &FileHandle{node: file}
+
+	// Append, overwrite the middle, leave a hole, shrink, then grow past the old end.
+	want := []byte{}
+	for _, step := range []struct {
+		offset int64
+		data   string
+		shrink int
+	}{{0, "hello", -1}, {5, " disk", -1}, {2, "LL", -1}, {14, "end", -1}, {0, "", 3}, {6, "x", -1}} {
+		if step.shrink >= 0 {
+			req := &fuse.SetattrRequest{Valid: fuse.SetattrSize, Size: uint64(step.shrink)}
+			if err := file.Setattr(context.Background(), req, &fuse.SetattrResponse{}); err != nil {
+				t.Fatalf("Setattr() error = %v", err)
+			}
+			want = want[:step.shrink:step.shrink]
+		} else {
+			req := &fuse.WriteRequest{Offset: step.offset, Data: []byte(step.data)}
+			if err := fh.Write(context.Background(), req, &fuse.WriteResponse{}); err != nil {
+				t.Fatalf("Write() error = %v", err)
+			}
+			for int64(len(want)) < step.offset+int64(len(step.data)) {
+				want = append(want, 0)
+			}
+			copy(want[step.offset:], step.data)
+		}
+		data, err := st.Read(file.ID)
+		if err != nil {
+			t.Fatalf("reading blob failed: %v", err)
+		}
+		if string(data) != string(want) || string(file.Content) != string(want) {
+			t.Fatalf("after %+v: blob = %q, memory = %q, want %q", step, data, file.Content, want)
+		}
+	}
+}
