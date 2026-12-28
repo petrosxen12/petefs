@@ -249,7 +249,8 @@ func (fh *FileHandle) Read(ctx context.Context, req *fuse.ReadRequest, resp *fus
 	end := min(req.Offset+int64(req.Size), int64(len(fh.node.Content)))
 
 	// Copy data to response
-	resp.Data = fh.node.Content[req.Offset:end]
+	// Copy under the lock: the FUSE library sends resp.Data after we unlock.
+	resp.Data = append(resp.Data[:0], fh.node.Content[req.Offset:end]...)
 
 	span.SetAttributes(attribute.Int("bytes_read", len(resp.Data)))
 	span.SetStatus(codes.Ok, "Read successful")

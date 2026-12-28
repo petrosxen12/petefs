@@ -92,7 +92,7 @@ func (n *Node) IsFile() bool {
 // Files without extensions go to "other"
 func getExtension(filename string) string {
 	ext := filepath.Ext(filename)
-	if ext == "" {
+	if ext == "" || ext == "." {
 		return "other"
 	}
 	// Remove the leading dot from extension

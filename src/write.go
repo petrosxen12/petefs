@@ -18,6 +18,9 @@ import (
 // Write Operations
 // ============================================================================
 
+// maxFileSize caps files because content lives in memory.
+const maxFileSize = 1 << 30
+
 // Create implements fs.NodeCreater - creates a new file in this directory.
 // This is called when a new file is created (e.g., touch, echo >, etc.).
 func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.CreateResponse) (fs.Node, fs.Handle, error) {
@@ -100,6 +103,10 @@ func (n *Node) Create(ctx context.Context, req *fuse.CreateRequest, resp *fuse.C
 			Msg("Create failed: extension name exists but is not a directory")
 		return nil, nil, fuse.Errno(syscall.ENOTDIR)
 	}
+
+	// extDir is a different node, so it needs its own lock (parent before child).
+	extDir.mu.Lock()
+	defer extDir.mu.Unlock()
 
 	// Check if file already exists in extension directory
 	if _, exists := extDir.Children[req.Name]; exists {
@@ -300,6 +307,10 @@ func (fh *FileHandle) Write(ctx context.Context, req *fuse.WriteRequest, resp *f
 	// Calculate the end position after write
 	end := req.Offset + int64(len(req.Data))
 
+	if end > maxFileSize {
+		return fuse.Errno(syscall.EFBIG)
+	}
+
 	// Expand file content if necessary
 	if end > int64(len(fh.node.Content)) {
 		observability.WriteLogger.Debug().
@@ -382,6 +393,9 @@ func (n *Node) Setattr(ctx context.Context, req *fuse.SetattrRequest, resp *fuse
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
+	if req.Size > maxFileSize {
+		return fuse.Errno(syscall.EFBIG)
+	}
 	newContent := make([]byte, req.Size)
 	copy(newContent, n.Content)
 	n.Content = newContent
